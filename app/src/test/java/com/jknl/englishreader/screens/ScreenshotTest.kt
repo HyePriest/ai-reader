@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -86,6 +87,47 @@ class ScreenshotTest {
             } }
         }
         shoot("reader-night")
+    }
+
+    @Test fun readerBilingual() {
+        assumeTrue(out != null)
+        val book = article()
+        val store = LibraryStore(context)
+        // Stand-in Chinese, so the layout can be reviewed without calling the API.
+        val zh = ArticleTranslations.missing(book, emptyMap()).mapIndexed { i, (id, _) ->
+            id to (if (id == ArticleTranslations.SUBTITLE) "示例译文：导语的中文" else "示例译文第 ${i} 段：这一段英文的中文翻译会显示在这里，字号略小，颜色较浅，便于先读英文再对照。")
+        }.toMap()
+        ArticleTranslations(context).merge(book.id, zh)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            EnglishReaderTheme("paper") { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Reader(book, store, ReaderSettings(bilingual = true), onBack = {}, onSettings = {}, onUpdate = {})
+            } }
+        }
+        shoot("reader-bilingual")
+        compose.onNodeWithTag("translation-0-1", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun economistUpdates() {
+        assumeTrue(out != null)
+        val imported = issue()
+        val store = LibraryStore(context)
+        imported.articles.take(6).forEach { store.save(it) }
+        val shelf = imported.articles.take(6).map { ShelfBook.from(it) }
+        fun weekly(date: String, size: Long) = RemoteIssue(EconomistIssue.weeklyName(date), date, false,
+            listOf(RemoteFile(IssueSource.BLLENG, "TE-$date/TE-$date.epub", size)))
+        val updates = EconomistUpdates(context)
+        val newest = weekly("2026-11-28", 6_100_000)
+        updates.issues = listOf(newest, weekly("2026-11-21", 6_307_206), weekly("2026-11-14", 6_900_000), weekly("2026-11-07", 5_800_000),
+            RemoteIssue(EconomistIssue.worldAheadName(2027), "2026-11-15", true, listOf(RemoteFile(IssueSource.MONKFISHARE, "World_Ahead/TE_the-world-ahead-2027.epub", 16_887_888))))
+        updates.current = newest; updates.fraction = .42f; updates.received = 2_560_000
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            EnglishReaderTheme("paper") { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                EconomistUpdateScreen(updates, shelf, onBack = {}, onOpen = {})
+            } }
+        }
+        shoot("economist-updates")
     }
 
     @Test fun home() {

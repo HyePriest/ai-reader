@@ -11,19 +11,23 @@ export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 ./gradlew :app:assemblePreview          # R8-shrunk build signed with the debug key (~5.6 MB)
 ```
 
+- If the session's machine lacks them: `apt-get install -y openjdk-25-jdk-headless`, and the SDK via cmdline-tools (`platforms;android-37.0`, `build-tools;37.0.0`, `ndk;28.2.13676358`, `cmake;3.22.1`) from dl.google.com (allowed in the ai-reader environment).
 - The cloud environment's setup script installs JDK 25 and the Android SDK at `/opt/android-sdk`; `local.properties` holds `sdk.dir`.
 - Maven Central sometimes answers 429 (rate limit). Wait ~30 s and rerun; it is not a build error.
 - The user installs the **debug** APK. Debug and preview share a signing key, so either installs over the other; the published release build uses a different key.
 
 ### Tests that need local files (skipped when the variable is unset)
 
-- `ECONOMIST_EPUB` — an issue EPUB. Get one with `GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --filter=blob:none --no-checkout https://github.com/blleng/the-economist`, then `git checkout HEAD -- <TE-date>/<TE-date>.epub`. Do not commit it.
+- `ECONOMIST_EPUB` — an issue EPUB (blleng layout). Get one with `GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --filter=blob:none --no-checkout https://github.com/blleng/the-economist`, then `git checkout HEAD -- <TE-date>/<TE-date>.epub`. Do not commit it.
+- `ECONOMIST_CALIBRE_EPUB` / `WORLD_AHEAD_EPUB` — the same in Monkfishare's calibre layout: `curl -L -o x.epub https://raw.githubusercontent.com/Monkfishare/The_Economist/main/TE/2026/<date>/TE_<date>.epub` (or `World_Ahead/TE_the-world-ahead-2027.epub`). With both set to the same week, the test checks the two sources give the same titles.
 - `EXAM_DIR` — a folder with `2024-eng1.md` / `2024-eng2.md` past papers. The user supplies these; do not commit them.
 - `SHOT_DIR` — `screens/ScreenshotTest` writes PNGs of key screens there for visual review. Check UI changes this way before shipping.
 
 ## Map
 
 - `data/Articles.kt` — pasted text, web pages, Markdown → one-chapter `Book` (`isArticle`); `EconomistIssue` splits an issue EPUB into articles with lead images.
+- `data/EconomistDownloads.kt` — issue list from the two GitHub repos (git trees API, jsDelivr fallback), smallest copy wins, download with progress; `IssueImports` records the parser version per issue (`EconomistIssue.PARSER_VERSION`; raise it when parsing changes so old issues show 「补全」). `ui/EconomistUpdateUi.kt` + `EconomistUpdates` in `ui/BackgroundWork.kt`.
+- `data/ArticleTranslation.kt` — 中文对照: per-paragraph Chinese stored in `files/translations/<id>.json` (not as `Alignment`s, so tapping a sentence still looks it up). `TranslationJobs` (BackgroundWork.kt) runs requests outside the reader. Off unless `ReaderSettings.bilingual`.
 - `data/Exam.kt` — `ExamPaper` parses converted past papers into parts with `ExamQuestion`s; answer keys, `AnswerLookup` (DeepSeek web search, AI fallback), `TitleTranslator`.
 - `data/ReadingAssistant.kt` — request bodies for AI questions. Passage questions in articles send nearby paragraphs unless `useArticle`.
 - `data/Chats.kt` — saved conversations per selection (`ChatStore`); repeated questions are answered from here.
@@ -37,6 +41,8 @@ export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 - **Bottom sheets:** Material's `ModalBottomSheet` bounced when content size changed. `DraggableSheet` has two resting states; its entrance animation must not be keyed on size (a later size change once left it parked off screen). `ReaderChatTest` covers opening it from the reader.
 - **DeepSeek:** JSON mode requires the lowercase word `json` in the prompt. JSON mode cannot be combined with the `deepseek_web_search` tool, so web-search replies are parsed from text (`ANSWER_KEY:` line). Docs: api-docs.deepseek.com (allowed in the environment).
 - **Robolectric screenshots:** `captureToImage` hangs; draw `activity.window.decorView` into a bitmap, with `mainClock.autoAdvance = false`. Popup menus are separate windows and do not appear in captures.
+- `LibraryStore.saveNew` matches articles of a collection by `EconomistIssue.titleKey(title)` too: a re-import or the other source only adds missing articles and never duplicates (ids are content hashes and change with the parser).
+- Monkfishare's calibre layout has no semantic classes (`calibreN` numbers change per issue); it is parsed by structure: h1, next div = rubric, date `p`. Internal links end in `·`. Its files are ~3× larger and occasionally contain an empty article.
 - Economist EPUB articles span `partNNNN_split_000/001`; the cartoon has run-together links that are split into paragraphs.
 
 ## What the user wants from the UI

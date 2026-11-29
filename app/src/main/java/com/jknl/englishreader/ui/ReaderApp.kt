@@ -88,6 +88,9 @@ fun ReaderApp(incoming: android.content.Intent? = null, onIncomingHandled: () ->
     var notebookOpen by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("articles") }
     var searchScreen by rememberSaveable { mutableStateOf(false) }
+    var economistOpen by rememberSaveable { mutableStateOf(false) }
+    var showIssue by remember { mutableStateOf<String?>(null) }
+    val updates = remember { EconomistUpdates(context.applicationContext) }
     var pendingFind by remember { mutableStateOf<String?>(null) }
     var pendingThread by remember { mutableStateOf<ChatThread?>(null) }
     val marks = remember { ReadingMarks(context.applicationContext) }
@@ -103,11 +106,17 @@ fun ReaderApp(incoming: android.content.Intent? = null, onIncomingHandled: () ->
     }
     fun openSaved(book: Book) { activeBook = book; activeId = book.id }
     fun addToList(added: List<Book>) { if (added.isNotEmpty()) books = added.map { ShelfBook.from(it) } + books.filter { b -> added.none { it.id == b.id } } }
-    suspend fun saveIssue(result: ImportResult.Issue) {
+    suspend fun saveArticles(result: ImportResult.Issue): List<Book> {
         val added = withContext(Dispatchers.IO) {
             store.saveNew(result.articles).onEach { a -> result.images[a.id]?.let { store.saveImage(a.id, it) } }
         }
-        addToList(added); tab = "articles"
+        addToList(added)
+        return added
+    }
+    suspend fun saveIssue(result: ImportResult.Issue) {
+        val added = saveArticles(result)
+        tab = "articles"
+        if (result.articles.first().sourceFormat == Articles.ECONOMIST) IssueImports(context.applicationContext).record(result.articles.first().collection)
         val first = result.articles.first()
         val unit = if (first.sourceFormat == ExamPaper.FORMAT) "部分" else "篇"
         notice = "已导入 ${first.collection}：共 ${result.articles.size} $unit" +
@@ -181,7 +190,13 @@ fun ReaderApp(incoming: android.content.Intent? = null, onIncomingHandled: () ->
             finally { busy = "" }
         }
     }
+    updates.onImported = { result ->
+        val added = saveArticles(result)
+        if (!economistOpen && added.isNotEmpty()) notice = "已导入 ${result.articles.first().collection}：新增 ${added.size} 篇"
+        added.size
+    }
     fun delete(list: List<ShelfBook>) {
+        TranslationJobs.forget(list.map { it.id })
         scope.launch {
             try { withContext(Dispatchers.IO) { list.forEach { store.delete(it.id) } } }
             catch (e: Exception) { error = "删除没有完成：${e.message}" }
@@ -268,7 +283,9 @@ fun ReaderApp(incoming: android.content.Intent? = null, onIncomingHandled: () ->
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val active = activeBook
             Box(Modifier.fillMaxSize()) {
-                if (active == null && searchScreen) GlobalSearchScreen(books.filter { it.isArticle }, store, onBack = { searchScreen = false },
+                if (active == null && economistOpen) EconomistUpdateScreen(updates, books, onBack = { economistOpen = false },
+                    onOpen = { name -> economistOpen = false; tab = "articles"; showIssue = name })
+                else if (active == null && searchScreen) GlobalSearchScreen(books.filter { it.isArticle }, store, onBack = { searchScreen = false },
                     onOpen = { a, find -> pendingFind = find; pendingThread = null; activeId = a.id; activeBook = store.cached(a.id) },
                     onOpenThread = { a, t -> pendingFind = null; pendingThread = t; activeId = a.id; activeBook = store.cached(a.id) })
                 else if (active == null) Column(Modifier.fillMaxSize()) {
@@ -279,7 +296,8 @@ fun ReaderApp(incoming: android.content.Intent? = null, onIncomingHandled: () ->
                                 onNotebook = { notebookOpen = true }, onDelete = ::delete,
                                 titleStatus = titleStatus, onRetryTitles = { titleStatus = null; titleRetry++ },
                                 marks = marks, marksVersion = marksVersion, onToggleFavorite = { marks.setFavorite(it.id, !marks.favorite(it.id)); marksVersion++ },
-                                onSearch = { searchScreen = true })
+                                onSearch = { searchScreen = true }, onEconomist = { economistOpen = true },
+                                showIssue = showIssue, onIssueShown = { showIssue = null })
                         } else shelfState.SaveableStateProvider("shelf") {
                             StarShelf(books.filterNot { it.isArticle }, store, shelfLoading, notebookOpen,
                                 { activeId = it.id; activeBook = store.cached(it.id) }, { if (!shelfLoading) importInfo = true }, { settingsOpen = true }, { notebookOpen = true })
@@ -486,6 +504,15 @@ private fun SettingsSheet(settings: ReaderSettings, onChange: (ReaderSettings) -
             Slider(value = settings.spacing, onValueChange = { onChange(settings.copy(spacing = it)) }, valueRange = 1.3f..2.2f, steps = 8)
             Text("ai reader · 给阅读留一点思考的空间。", fontFamily = if (settings.serif) com.jknl.englishreader.ui.theme.ReadingSerif else com.jknl.englishreader.ui.theme.InterfaceSans, fontSize = settings.size.sp, lineHeight = (settings.size * settings.spacing).sp)
             Text("设置自动保存，应用于所有书籍。向下读时隐藏标题，回滑或轻点留白恢复。", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("文章", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth().clickable { onChange(settings.copy(bilingual = !settings.bilingual)) }.testTag("bilingual-switch"),
+                verticalAlignment = UiAlignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("中文对照", fontSize = 15.sp)
+                    Text("每段英文下显示译文", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = settings.bilingual, onCheckedChange = { onChange(settings.copy(bilingual = it)) })
+            }
             DeepSeekSettingsCard()
         }
     }
