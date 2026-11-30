@@ -46,7 +46,7 @@ internal data class ReadingStyle(val family: FontFamily, val size: Float, val li
 
 /** Kicker, headline, Chinese title, standfirst, byline and lead image at the top of an article. */
 @Composable
-internal fun ArticleHeader(book: Book, settings: ReaderSettings, modifier: Modifier = Modifier, onHeadlineLayout: (TextLayoutResult) -> Unit) {
+internal fun ArticleHeader(book: Book, settings: ReaderSettings, modifier: Modifier = Modifier, subtitleZh: String? = null, onHeadlineLayout: (TextLayoutResult) -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val headline = ReadingStyle.headline(settings)
     Column(modifier.testTag("article-header")) {
@@ -62,6 +62,8 @@ internal fun ArticleHeader(book: Book, settings: ReaderSettings, modifier: Modif
         if (book.titleZh.isNotBlank()) Text(book.titleZh, fontSize = 17.sp, lineHeight = 25.sp, color = muted, modifier = Modifier.padding(top = 8.dp))
         if (book.subtitle.isNotBlank()) Text(book.subtitle, fontFamily = headline.family, fontStyle = FontStyle.Italic,
             fontSize = (settings.size * 1.02f).sp, lineHeight = (settings.size * 1.45f).sp, color = muted, modifier = Modifier.padding(top = 14.dp))
+        if (book.subtitle.isNotBlank() && !subtitleZh.isNullOrBlank()) Text(subtitleZh, fontSize = (settings.size * .86f).sp,
+            lineHeight = (settings.size * 1.4f).sp, color = muted, modifier = Modifier.padding(top = 6.dp))
         val minutes = (book.wordCount / 200).coerceAtLeast(1)
         val byline = listOfNotNull(book.author.takeIf { it.isNotBlank() && book.sourceFormat != ExamPaper.FORMAT }, book.countLabel,
             if (book.isChinese) null else "约 $minutes 分钟").joinToString("  ·  ")

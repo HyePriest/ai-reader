@@ -108,6 +108,12 @@ internal fun Reader(book: Book, store: LibraryStore, settings: ReaderSettings, o
     var examOpen by rememberSaveable { mutableStateOf(initialExamOpen) }
     val exam = remember(book.id) { if (book.questions.isNotEmpty()) ExamState(book, ExamAnswers(context.applicationContext)) else null }
     var chat by remember { mutableStateOf<ChatSession?>(null) }
+    val bilingual = settings.bilingual && ArticleTranslations.eligible(book)
+    val articleTranslation = remember(book.id, bilingual) { if (bilingual) TranslationJobs.state(context, book) else null }
+    val translator = remember { ArticleTranslator(context.applicationContext) }
+    val keyReady = translator.available()
+    // Keyed on the key too: filling it in while an article is open starts the translation.
+    LaunchedEffect(book.id, bilingual, keyReady) { if (bilingual && keyReady) TranslationJobs.start(context, book) }
     LaunchedEffect(initialThread) {
         val t = initialThread ?: return@LaunchedEffect
         val q = if (t.whole) runCatching { ReadingQuestions.wholeArticle(book) }.getOrNull() else runCatching { ReadingQuestions.selection(book, t.passages) }.getOrNull()
@@ -222,7 +228,9 @@ internal fun Reader(book: Book, store: LibraryStore, settings: ReaderSettings, o
                 }, onAiCancel = { selectingAi = false; aiPreview = emptyList(); aiRanges = emptyList() },
                 searchHit = searchHit, searchJump = searchJump, onSearchJumpDone = { searchJump = null }, searchAll = findHits,
                 onAskArticle = { prompt -> closePanel(); askArticle(ReadingQuestions.wholeArticle(book), prompt) }, onExam = { closePanel(); examOpen = true },
-                exam = exam, examActive = examOpen, onClozeBlank = { n -> closePanel(); exam?.goTo(n); examOpen = true })
+                exam = exam, examActive = examOpen, onClozeBlank = { n -> closePanel(); exam?.goTo(n); examOpen = true },
+                translation = articleTranslation, translationReady = translator.available(),
+                onTranslationRetry = { TranslationJobs.start(context, book) }, onSettings = { chrome = true; onSettings() })
             // Overlay instead of inserting/removing a row above the list: no text jumps on title changes.
             if (searchOpen && !selectingAi) FindBar(findQuery, { findQuery = it }, findIndex, findHits.size, findSearching,
                 onPrevious = { findGo(findIndex - 1) }, onNext = { findGo(findIndex + 1) }, onList = { findList = true },
@@ -359,7 +367,8 @@ private fun ContinuousParagraphs(book: Book, rows: List<ReadingRow>, list: LazyL
     onAiPicked: (List<PassageRange>) -> Unit, onAiCancel: () -> Unit,
     searchHit: PassageRange?, searchJump: ReadingPosition?, onSearchJumpDone: () -> Unit, searchAll: List<PassageRange> = emptyList(),
     onAskArticle: (String?) -> Unit = {}, onExam: () -> Unit = {},
-    exam: ExamState? = null, examActive: Boolean = false, onClozeBlank: (Int) -> Unit = {}) {
+    exam: ExamState? = null, examActive: Boolean = false, onClozeBlank: (Int) -> Unit = {},
+    translation: TranslationState? = null, translationReady: Boolean = true, onTranslationRetry: () -> Unit = {}, onSettings: () -> Unit = {}) {
     val passageLayouts = remember { mutableStateMapOf<String, PassageLayout>() }
     val passageBounds = remember { mutableStateMapOf<String, Rect>() }
     val layouts = remember { mutableStateMapOf<String, TextLayoutResult>() }
@@ -498,7 +507,10 @@ private fun ContinuousParagraphs(book: Book, rows: List<ReadingRow>, list: LazyL
             }
             if (book.isArticle && p.heading && p.id == "@title") {
                 DisposableEffect(row.key) { onDispose { layouts.remove(row.key) } }
-                ArticleHeader(book, settings, Modifier.widthIn(max = ReadingStyle.measure).fillMaxWidth()) { layouts[row.key] = it }
+                Column(Modifier.widthIn(max = ReadingStyle.measure).fillMaxWidth()) {
+                    ArticleHeader(book, settings, Modifier.fillMaxWidth(), subtitleZh = translation?.paragraphs?.get(ArticleTranslations.SUBTITLE)) { layouts[row.key] = it }
+                    if (translation != null) TranslationStatus(book, translation, translationReady, onTranslationRetry, onSettings)
+                }
                 return@items
             }
             val chapter = book.chapters[row.chapter]
@@ -575,6 +587,10 @@ private fun ContinuousParagraphs(book: Book, rows: List<ReadingRow>, list: LazyL
                         }
                         detectTapGestures(onTap = { hit(it, false) }, onLongPress = { hit(it, true) })
                     })
+            if (!p.heading) translation?.paragraphs?.get(p.id)?.let { zh ->
+                Text(zh, fontFamily = com.jknl.englishreader.ui.theme.InterfaceSans, fontSize = (style.size * .86f).sp, lineHeight = (style.size * .86f * 1.7f).sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().testTag("translation-${row.chapter}-${row.paragraphIndex}"))
+            }
             // Separate 48 dp controls keep every note reachable without covering the text.
             if (p.annotations.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 p.annotations.forEachIndexed { index, note ->
@@ -600,3 +616,22 @@ private fun ContinuousParagraphs(book: Book, rows: List<ReadingRow>, list: LazyL
 
 
 
+
+/** One quiet line under the article header while the Chinese is coming, or when it could not be made. */
+@Composable
+private fun TranslationStatus(book: Book, state: TranslationState, ready: Boolean, onRetry: () -> Unit, onSettings: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val line: String
+    val action: Pair<String, () -> Unit>?
+    when {
+        !ready && !TranslationJobs.complete(book, state) -> { line = "填写 DeepSeek API Key 后显示中文对照"; action = "去设置" to onSettings }
+        state.running -> { line = if (state.total > 0) "正在翻译 ${state.done} / ${state.total}" else "正在翻译…"; action = null }
+        state.error != null -> { line = state.error!!; action = "重试" to onRetry }
+        else -> return
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp).testTag("translation-status"), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        if (state.running) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(14.dp), strokeWidth = 1.5.dp)
+        Text(line, fontSize = 12.sp, color = if (state.error != null && !state.running) MaterialTheme.colorScheme.error else muted, modifier = Modifier.weight(1f))
+        action?.let { (label, run) -> TextButton(onClick = run) { Text(label) } }
+    }
+}

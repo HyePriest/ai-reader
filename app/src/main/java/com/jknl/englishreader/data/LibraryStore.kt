@@ -69,8 +69,18 @@ class LibraryStore(private val context: Context) {
         return ImportResult.Single(importBytes(bytes, fileName(uri)))
     }
 
-    /** Saves articles that are not on the device yet. Existing ones keep their progress and chats. */
-    @Synchronized fun saveNew(articles: List<Book>): List<Book> = articles.filter { !File(directory, "${it.id}.json").exists() }.onEach { save(it) }
+    /**
+     * Saves articles that are not on the device yet. Existing ones keep their progress and chats.
+     * Within an issue an article is also matched by title, so a re-import with a newer parser
+     * (or the same issue from another source) only adds what was missing.
+     */
+    @Synchronized fun saveNew(articles: List<Book>): List<Book> {
+        val collections = articles.map { it.collection }.filter { it.isNotBlank() }.toSet()
+        val known = if (collections.isEmpty()) emptySet() else shelf().books.filter { it.collection in collections }
+            .map { it.collection to EconomistIssue.titleKey(it.title) }.toSet()
+        return articles.filter { !File(directory, "${it.id}.json").exists() && (it.collection.isBlank() || (it.collection to EconomistIssue.titleKey(it.title)) !in known) }
+            .onEach { save(it) }
+    }
 
     fun saveImage(id: String, bytes: ByteArray) { runCatching { BookCovers(context).save(id, bytes) } }
 
@@ -83,6 +93,7 @@ class LibraryStore(private val context: Context) {
         opened.remove(id)
         preferences.edit().remove("$id.chapter").remove("$id.paragraph").remove("$id.character").apply()
         runCatching { BookCovers(context).remove(id) }
+        runCatching { ArticleTranslations(context).clear(id) }
         ChatStore(context).clear(id)
         ReadingMarks(context).forget(id)
     }
@@ -162,12 +173,14 @@ class LibraryStore(private val context: Context) {
         preferences.getFloat("size", 18f).coerceIn(16f, 30f),
         preferences.getFloat("spacing", 1.6f).coerceIn(1.3f, 2.2f),
         preferences.getString("palette", "paper") ?: "paper",
-        preferences.getBoolean("serif", true)
+        preferences.getBoolean("serif", true),
+        preferences.getBoolean("bilingual", false)
     )
 
     fun saveSettings(settings: ReaderSettings) {
         preferences.edit().putFloat("size", settings.size).putFloat("spacing", settings.spacing)
-            .putString("palette", settings.palette).putBoolean("serif", settings.serif).apply()
+            .putString("palette", settings.palette).putBoolean("serif", settings.serif)
+            .putBoolean("bilingual", settings.bilingual).apply()
     }
 
     private fun array(items: Iterable<JSONObject>) = JSONArray().apply { items.forEach { put(it) } }

@@ -38,10 +38,12 @@ import kotlinx.coroutines.withContext
 internal fun ArticleHome(articles: List<ShelfBook>, store: LibraryStore, onRead: (ShelfBook) -> Unit, onOpenText: (String) -> Unit,
     onImport: () -> Unit, onSettings: () -> Unit, onNotebook: () -> Unit, onDelete: (List<ShelfBook>) -> Unit,
     titleStatus: String? = null, onRetryTitles: () -> Unit = {},
-    marks: ReadingMarks? = null, marksVersion: Int = 0, onToggleFavorite: (ShelfBook) -> Unit = {}, onSearch: () -> Unit = {}) {
+    marks: ReadingMarks? = null, marksVersion: Int = 0, onToggleFavorite: (ShelfBook) -> Unit = {}, onSearch: () -> Unit = {},
+    onEconomist: () -> Unit = {}, showIssue: String? = null, onIssueShown: () -> Unit = {}) {
     val actions = remember(marks, marksVersion) { marks?.let { m -> ArticleActions({ m.favorite(it) }, onToggleFavorite) } }
     CompositionLocalProvider(LocalArticleActions provides actions) {
-        ArticleHomeContent(articles, store, onRead, onOpenText, onImport, onSettings, onNotebook, onDelete, titleStatus, onRetryTitles, marks, marksVersion, onSearch)
+        ArticleHomeContent(articles, store, onRead, onOpenText, onImport, onSettings, onNotebook, onDelete, titleStatus, onRetryTitles, marks, marksVersion, onSearch,
+            onEconomist, showIssue, onIssueShown)
     }
 }
 
@@ -55,8 +57,10 @@ private const val FAVORITES = "\u0000favorites"
 @Composable
 private fun ArticleHomeContent(articles: List<ShelfBook>, store: LibraryStore, onRead: (ShelfBook) -> Unit, onOpenText: (String) -> Unit,
     onImport: () -> Unit, onSettings: () -> Unit, onNotebook: () -> Unit, onDelete: (List<ShelfBook>) -> Unit,
-    titleStatus: String?, onRetryTitles: () -> Unit, marks: ReadingMarks?, marksVersion: Int, onSearch: () -> Unit) {
+    titleStatus: String?, onRetryTitles: () -> Unit, marks: ReadingMarks?, marksVersion: Int, onSearch: () -> Unit,
+    onEconomist: () -> Unit, showIssue: String?, onIssueShown: () -> Unit) {
     var openIssue by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(showIssue) { if (showIssue != null) { openIssue = showIssue; onIssueShown() } }
     val recent = remember(articles, marksVersion) { marks?.let { m -> articles.filter { m.opened(it.id) > 0 }.sortedByDescending { m.opened(it.id) } }.orEmpty() }
     val favorites = remember(articles, marksVersion) { marks?.let { m -> articles.filter { m.favorite(it.id) }.sortedByDescending { m.opened(it.id) } }.orEmpty() }
     if (openIssue == RECENT || openIssue == FAVORITES) {
@@ -127,7 +131,12 @@ private fun ArticleHomeContent(articles: List<ShelfBook>, store: LibraryStore, o
         items(exams, key = { "exam-${it.first}" }) { (name, list) ->
             CollectionCard(name, list, store, exam = true, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
         }
-        if (issues.isNotEmpty()) item(key = "issues-title") { SectionLabel("经济学人") }
+        item(key = "issues-title") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("经济学人", Modifier.weight(1f))
+                TextButton(onClick = onEconomist, modifier = Modifier.padding(top = 6.dp).testTag("economist-update")) { Text("更新") }
+            }
+        }
         items(issues, key = { "issue-${it.first}" }) { (name, list) ->
             CollectionCard(name, list, store, exam = false, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
         }
@@ -172,6 +181,7 @@ internal fun IssueScreen(name: String, articles: List<ShelfBook>, store: Library
     onDelete: (List<ShelfBook>) -> Unit) {
     BackHandler(onBack = onBack)
     val exam = articles.firstOrNull()?.sourceFormat == ExamPaper.FORMAT
+    val context = LocalContext.current.applicationContext
     var examOnly by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Pair<String, List<ShelfBook>>?>(null) }
     var keyOpen by remember { mutableStateOf(false) }
@@ -194,6 +204,9 @@ internal fun IssueScreen(name: String, articles: List<ShelfBook>, store: Library
                     Box {
                         GlyphButton("more", "更多", { menu = true })
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (!exam) DropdownMenuItem(text = { Text("翻译整期") }, leadingIcon = { SmallGlyph("type", "翻译") },
+                                enabled = TranslationJobs.issues[name]?.running != true, modifier = Modifier.testTag("translate-issue"),
+                                onClick = { menu = false; TranslationJobs.startIssue(context, store, name, articles) })
                             DropdownMenuItem(text = { Text(if (exam) "删除这份真题" else "删除本期", color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = { SmallGlyph("trash", "删除") }, onClick = { menu = false; confirmDelete = name to articles })
                         }
@@ -202,6 +215,15 @@ internal fun IssueScreen(name: String, articles: List<ShelfBook>, store: Library
                 if (!exam) Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = !examOnly, onClick = { examOnly = false }, label = { Text("全部 ${articles.size}") })
                     FilterChip(selected = examOnly, onClick = { examOnly = true }, label = { Text("考研常见题材 · 400–1200 词") }, modifier = Modifier.testTag("exam-filter"))
+                }
+                TranslationJobs.issues[name]?.let { t ->
+                    val line = t.error?.let { "整期翻译停在第 ${t.done + 1} 篇：$it" }
+                        ?: if (t.running) "正在翻译整期 ${t.done} / ${t.total}" else "整期译文已完成"
+                    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(line, fontSize = 12.sp, color = if (t.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).testTag("issue-translation"))
+                        if (t.error != null) TextButton(onClick = { TranslationJobs.startIssue(context, store, name, articles) }) { Text("继续") }
+                    }
                 }
             }
         }

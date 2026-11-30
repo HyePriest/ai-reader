@@ -135,13 +135,21 @@ object Articles {
     fun examLength(words: Int) = words in 400..1200
 }
 
-/** Splits one issue of The Economist (EPUB from the weekly packaging) into separate articles. */
+/**
+ * Splits one issue of The Economist into separate articles. Two EPUB layouts are read:
+ * the weekly packaging with `te_article_*` classes, and calibre's news download (`feed_N/article_N`),
+ * whose class names are numbered per issue, so its articles are read by structure instead.
+ */
 object EconomistIssue {
     private const val MIN_WORDS = 120
+    /** Raised whenever parsing changes what an issue yields; older issues can then be imported again. */
+    const val PARSER_VERSION = 2
+
+    private enum class Layout { WEEKLY, CALIBRE }
 
     fun looksLike(bytes: ByteArray): Boolean {
         if (bytes.size < 4 || bytes[0] != 80.toByte() || bytes[1] != 75.toByte()) return false
-        return runCatching { val files = unzip(bytes); isEconomist(files) }.getOrDefault(false)
+        return runCatching { val files = unzip(bytes); layout(files) != null }.getOrDefault(false)
     }
 
     /** Articles plus each article's lead image, keyed by article id. */
@@ -150,12 +158,13 @@ object EconomistIssue {
     /** Returns null when the EPUB is not an Economist issue. */
     fun read(bytes: ByteArray, now: Long = System.currentTimeMillis()): List<Book>? = readWithImages(bytes, now)?.articles
 
-    fun readWithImages(bytes: ByteArray, now: Long = System.currentTimeMillis()): Imported? {
+    /** [collection] overrides the issue name read from the book, e.g. when the download already knows the date. */
+    fun readWithImages(bytes: ByteArray, now: Long = System.currentTimeMillis(), collection: String? = null): Imported? {
         val files = unzip(bytes)
-        if (!isEconomist(files)) return null
+        val layout = layout(files) ?: return null
         val opfPath = opfPath(files)
         val opf = Jsoup.parse(decode(files.getValue(opfPath)), "", Parser.xmlParser())
-        val issue = issueName(opf.selectFirst("dc|title, title")?.text().orEmpty())
+        val issue = collection ?: issueName(opf.selectFirst("dc|title, title")?.text().orEmpty())
         val manifest = opf.select("manifest > item").associate { it.attr("id") to resolve(opfPath, it.attr("href")) }
         val spine = opf.select("spine > itemref").mapNotNull { manifest[it.attr("idref")] }
         val ncxPath = opf.select("manifest > item").firstOrNull { it.attr("media-type") == "application/x-dtbncx+xml" }
@@ -169,14 +178,19 @@ object EconomistIssue {
             val section = sectionPoint.selectFirst("> navLabel > text")?.text()?.trim().orEmpty()
             val points = sectionPoint.select("> navPoint").ifEmpty { org.jsoup.select.Elements(sectionPoint) }
             points.forEach { point ->
-                val label = point.selectFirst("> navLabel > text")?.text()?.trim().orEmpty()
+                val label = cleanLabel(point.selectFirst("> navLabel > text")?.text()?.trim().orEmpty())
                 val src = point.selectFirst("> content")?.attr("src").orEmpty().substringBefore('#')
                 if (src.isBlank()) return@forEach
                 val path = resolve(ncxPath, src)
                 val base = base(path)
                 if (!seen.add(base)) return@forEach
                 val parts = spine.filter { base(it) == base }.ifEmpty { listOf(path) }
-                article(parts.mapNotNull { p -> files[p]?.let { p to it } }, label, section, issue, now + books.size)?.let { (book, image) ->
+                val documents = parts.mapNotNull { p -> files[p]?.let { p to it } }
+                val parsed = when (layout) {
+                    Layout.WEEKLY -> article(documents, label, section, issue, now + books.size)
+                    Layout.CALIBRE -> calibreArticle(documents, label, section, issue, now + books.size)
+                }
+                parsed?.let { (book, image) ->
                     books += book
                     image?.let { files[it] }?.let { images[book.id] = it }
                 }
@@ -200,35 +214,89 @@ object EconomistIssue {
                         image = runCatching { resolve(path, e.attr("src")) }.getOrNull()
                     e.hasClass("te_article_rubric") -> rubric = e.text().trim()
                     e.hasClass("te_article_datepublished") -> date = e.text().trim()
-                    started && e.normalName() == "p" && e.parents().none { it.normalName() == "p" } -> {
-                        val copy = e.clone()
-                        copy.select("img").remove()
-                        copy.select("span.te_section_title").forEach { if (it.text().trim() == "■") it.remove() }
-                        // Separate items: line breaks, and runs of adjacent links (the cartoon's related articles).
-                        copy.select("br").forEach { it.replaceWith(org.jsoup.nodes.TextNode("\u0001")) }
-                        if (copy.select("> a").size >= 2) copy.childNodes().toList().drop(1).forEach { node ->
-                            val previous = node.previousSibling()
-                            if (previous is org.jsoup.nodes.Element && previous.normalName() == "a") node.before(org.jsoup.nodes.TextNode("\u0001"))
-                        }
-                        copy.text().split('\u0001').map { it.replace('\u00a0', ' ').replace(Regex("\\s+"), " ").trim().removeSuffix("■").trim() }
-                            .filter { it.isNotEmpty() }.forEach { body += it }
+                    started && e.normalName() == "p" && e.parents().none { it.normalName() == "p" } -> body += paragraphTexts(e)
+                }
+            }
+        }
+        if (!started) return null
+        return finish(title.ifBlank { label }, rubric, date, body, image, section, issue, now)
+    }
+
+    /**
+     * calibre's news layout: a fly title, then `h1` (headline), a `div` (rubric), a `p` with the date,
+     * the lead image and the body. Navigation bars and the "downloaded from" link are dropped.
+     */
+    private fun calibreArticle(documents: List<Pair<String, ByteArray>>, label: String, section: String, issue: String, now: Long): Pair<Book, String?>? {
+        var title = ""; var rubric = ""; var date = ""
+        var image: String? = null
+        val body = mutableListOf<String>()
+        documents.forEach { (path, bytes) ->
+            val doc = Jsoup.parse(decode(bytes))
+            doc.select(".calibre_navbar").remove()
+            val headline = doc.selectFirst("h1")
+            if (title.isEmpty() && headline != null) {
+                title = headline.text().trim()
+                headline.nextElementSibling()?.takeIf { it.normalName() == "div" && it.select("img").isEmpty() }?.let { rubric = it.text().trim() }
+            }
+            var started = headline == null && title.isNotEmpty()
+            doc.body().allElements.forEach { e ->
+                when {
+                    e === headline -> started = true
+                    !started -> Unit
+                    image == null && e.normalName() == "img" && e.attr("src").isNotBlank() ->
+                        image = runCatching { resolve(path, e.attr("src")) }.getOrNull()
+                    e.normalName() == "p" && e.parents().none { it.normalName() == "p" } -> {
+                        val text = e.text().trim()
+                        val published = calibreDate.matchEntire(text)
+                        if (date.isEmpty() && published != null) date = published.groupValues[1]
+                        else body += paragraphTexts(e)
                     }
                 }
             }
         }
+        if (title.isEmpty()) return null
+        return finish(title, rubric, date, body, image, section, issue, now)
+    }
+
+    private val calibreDate = Regex("([A-Z][a-z]{2,8}\\.? \\d{1,2}(?:st|nd|rd|th)?,? \\d{4})(?: \\d{1,2}:\\d{2}(?: ?[AP]M)?)?")
+
+    private fun finish(title: String, rubric: String, date: String, body: List<String>, image: String?, section: String, issue: String, now: Long): Pair<Book, String?>? {
         // Short pieces are kept when they lead with a picture, such as the weekly cartoon.
         val words = body.sumOf { TextLocator.wordCount(it) }
-        if (!started || (words < MIN_WORDS && (image == null || words < 3))) return null
-        val heading = title.ifBlank { label }.ifBlank { return null }
+        if (words < MIN_WORDS && (image == null || words < 3)) return null
+        val heading = title.ifBlank { return null }
         return Articles.build(heading, body, now, Articles.ECONOMIST, author = listOf("The Economist", date).filter { it.isNotBlank() }.joinToString(" · "),
             collection = issue, section = section, subtitle = rubric) to image
     }
 
-    private fun isEconomist(files: Map<String, ByteArray>): Boolean {
-        val opfPath = runCatching { opfPath(files) }.getOrNull() ?: return false
-        val opf = decode(files[opfPath] ?: return false)
-        if (!opf.contains("economist", ignoreCase = true)) return false
-        return files.entries.any { (path, bytes) -> (path.endsWith(".html") || path.endsWith(".xhtml")) && decode(bytes).contains("te_article_title") }
+    /** One `p` as reading paragraphs: line breaks and runs of adjacent links (the cartoon's related articles) separate items. */
+    private fun paragraphTexts(e: org.jsoup.nodes.Element): List<String> {
+        val copy = e.clone()
+        copy.select("img").remove()
+        copy.select("span.te_section_title").forEach { if (it.text().trim() == "■") it.remove() }
+        // calibre marks links to other articles in the issue with a trailing middle dot.
+        copy.select("a").forEach { a -> a.textNodes().lastOrNull { it.text().isNotBlank() }?.let { t -> t.text(t.text().trimEnd().removeSuffix("·")) } }
+        copy.select("br").forEach { it.replaceWith(org.jsoup.nodes.TextNode("\u0001")) }
+        if (copy.select("> a").size >= 2) copy.childNodes().toList().drop(1).forEach { node ->
+            val previous = node.previousSibling()
+            if (previous is org.jsoup.nodes.Element && previous.normalName() == "a") node.before(org.jsoup.nodes.TextNode("\u0001"))
+        }
+        return copy.text().split('\u0001').map { it.replace('\u00a0', ' ').replace(Regex("\\s+"), " ").trim().removeSuffix("■").trim() }
+            .filter { it.isNotEmpty() }
+    }
+
+    /** "Politics | Nov 21st 2026 Edition" -> "Politics" */
+    private fun cleanLabel(label: String) = label.replace(Regex("\\s*\\|\\s*[A-Za-z]{3,9}\\.? \\d{1,2}(?:st|nd|rd|th)? \\d{4} Edition$"), "").trim()
+
+    private fun layout(files: Map<String, ByteArray>): Layout? {
+        val opfPath = runCatching { opfPath(files) }.getOrNull() ?: return null
+        val opf = decode(files[opfPath] ?: return null)
+        if (!opf.contains("economist", ignoreCase = true)) return null
+        val pages = files.entries.filter { (path, _) -> path.endsWith(".html") || path.endsWith(".xhtml") }
+        if (pages.any { (_, bytes) -> decode(bytes).contains("te_article_title") }) return Layout.WEEKLY
+        val articlePage = Regex("(^|/)feed_\\d+/article_\\d+/[^/]+\\.x?html$")
+        if (pages.any { (path, bytes) -> articlePage.containsMatchIn(path) && decode(bytes).contains("<h1") }) return Layout.CALIBRE
+        return null
     }
 
     private fun opfPath(files: Map<String, ByteArray>): String {
@@ -236,12 +304,29 @@ object EconomistIssue {
         return container.selectFirst("rootfile")?.attr("full-path")?.takeIf { it.isNotBlank() } ?: error("EPUB 未指定正文目录")
     }
 
-    /** "TheEconomist.2026.11.21" -> "The Economist · 2026-11-21" */
+    private val months = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+    fun weeklyName(date: String) = "The Economist · $date"
+    fun worldAheadName(year: Int) = "The World Ahead · $year"
+
+    /**
+     * "TheEconomist.2026.11.21" / "The Economist [November 21st 2026]" -> "The Economist · 2026-11-21";
+     * "The Economist [the-world-ahead-2027]" -> "The World Ahead · 2027".
+     */
     internal fun issueName(raw: String): String {
-        val date = Regex("(\\d{4})[.\\-_ ](\\d{1,2})[.\\-_ ](\\d{1,2})").find(raw)?.destructured
-        return if (date != null) "The Economist · ${date.component1()}-${date.component2().padStart(2, '0')}-${date.component3().padStart(2, '0')}"
-        else raw.ifBlank { "The Economist" }
+        Regex("world[- ]ahead[- ](\\d{4})", RegexOption.IGNORE_CASE).find(raw)?.let { return worldAheadName(it.groupValues[1].toInt()) }
+        Regex("(\\d{4})[.\\-_ ](\\d{1,2})[.\\-_ ](\\d{1,2})").find(raw)?.destructured?.let { (y, m, d) ->
+            return weeklyName("$y-${m.padStart(2, '0')}-${d.padStart(2, '0')}")
+        }
+        Regex("([A-Za-z]{3,9})\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})").find(raw)?.destructured?.let { (month, d, y) ->
+            val m = months.indexOf(month.take(3).lowercase())
+            if (m >= 0) return weeklyName("$y-${(m + 1).toString().padStart(2, '0')}-${d.padStart(2, '0')}")
+        }
+        return raw.ifBlank { "The Economist" }
     }
+
+    /** Same article across sources and parser versions: case, punctuation and quote styles are ignored. */
+    fun titleKey(title: String) = title.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
 
     private fun base(path: String) = path.replace(Regex("_split_\\d+(?=\\.[A-Za-z]+$)"), "")
 
