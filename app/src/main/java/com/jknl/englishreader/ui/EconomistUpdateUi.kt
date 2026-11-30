@@ -67,7 +67,7 @@ internal fun EconomistUpdateScreen(updates: EconomistUpdates, articles: List<She
     }
     confirm?.let { issue ->
         AlertDialog(onDismissRequest = { confirm = null }, title = { Text("正在使用流量") },
-            text = { Text("下载「${issue.label}」约 ${megabytes(issue.best.size)}。") },
+            text = { Text(megabytes(issue.best.size).let { if (it.isBlank()) "下载「${issue.label}」？" else "下载「${issue.label}」约 $it。" }) },
             confirmButton = { TextButton(onClick = { updates.enqueue(issue); confirm = null }) { Text("下载") } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } })
     }
@@ -82,8 +82,9 @@ private fun DownloadCard(updates: EconomistUpdates, issue: RemoteIssue) {
                 TextButton(onClick = { updates.cancel(issue) }) { Text("取消") }
             }
             val fraction = updates.fraction
-            if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
-            Text(if (fraction == null) "正在拆分文章…" else "正在下载 ${megabytes(updates.received).ifBlank { "0 MB" }} / ${megabytes(issue.best.size)} · ${issue.best.source.label}",
+            if (fraction == null || updates.parsing) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
+            val total = megabytes(issue.best.size).let { if (it.isBlank()) "" else " / $it" }
+            Text(if (updates.parsing) "正在拆分文章…" else "正在下载 ${megabytes(updates.received).ifBlank { "0 MB" }}$total · ${issue.best.source.label}",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (updates.queue.isNotEmpty()) Text("之后：${updates.queue.joinToString("、") { it.label }}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

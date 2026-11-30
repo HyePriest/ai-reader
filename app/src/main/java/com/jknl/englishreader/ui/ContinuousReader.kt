@@ -111,7 +111,9 @@ internal fun Reader(book: Book, store: LibraryStore, settings: ReaderSettings, o
     val bilingual = settings.bilingual && ArticleTranslations.eligible(book)
     val articleTranslation = remember(book.id, bilingual) { if (bilingual) TranslationJobs.state(context, book) else null }
     val translator = remember { ArticleTranslator(context.applicationContext) }
-    LaunchedEffect(book.id, bilingual) { if (bilingual && translator.available()) TranslationJobs.start(context, book) }
+    val keyReady = translator.available()
+    // Keyed on the key too: filling it in while an article is open starts the translation.
+    LaunchedEffect(book.id, bilingual, keyReady) { if (bilingual && keyReady) TranslationJobs.start(context, book) }
     LaunchedEffect(initialThread) {
         val t = initialThread ?: return@LaunchedEffect
         val q = if (t.whole) runCatching { ReadingQuestions.wholeArticle(book) }.getOrNull() else runCatching { ReadingQuestions.selection(book, t.passages) }.getOrNull()

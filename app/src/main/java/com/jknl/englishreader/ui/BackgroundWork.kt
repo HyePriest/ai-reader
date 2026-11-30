@@ -91,9 +91,10 @@ internal class EconomistUpdates(private val context: Context) {
     var issues by mutableStateOf<List<RemoteIssue>?>(null)
     var listing by mutableStateOf(false)
     var listError by mutableStateOf<String?>(null)
-    /** Issue being downloaded, and its stage: download progress 0..1, or null while parsing. */
+    /** Issue being downloaded; download progress 0..1 (null when the size is unknown), then [parsing]. */
     var current by mutableStateOf<RemoteIssue?>(null)
     var fraction by mutableStateOf<Float?>(0f)
+    var parsing by mutableStateOf(false)
     var received by mutableLongStateOf(0L)
     val queue = mutableStateListOf<RemoteIssue>()
     val results = mutableStateMapOf<String, String>()
@@ -134,32 +135,45 @@ internal class EconomistUpdates(private val context: Context) {
     }
 
     fun cancel(issue: RemoteIssue) {
-        if (current?.collection == issue.collection) worker?.cancel() else queue.removeAll { it.collection == issue.collection }
+        // Only the running download stops; issues queued after it still follow.
+        if (current?.collection == issue.collection) currentJob?.cancel() else queue.removeAll { it.collection == issue.collection }
     }
+
+    private var currentJob: Job? = null
 
     private suspend fun drain() {
         try {
             while (queue.isNotEmpty()) {
                 val issue = queue.removeAt(0)
-                current = issue; fraction = 0f; received = 0
-                try {
-                    val bytes = withContext(Dispatchers.IO) {
-                        runInterruptible {
-                            EconomistDownloads.download(issue.best) { read, total ->
-                                mainScope.launch { received = read; fraction = if (total > 0) (read.toFloat() / total).coerceIn(0f, 1f) else null }
+                current = issue; fraction = 0f; received = 0; parsing = false
+                val job = mainScope.launch { fetch(issue) }
+                currentJob = job
+                job.join()
+            }
+        } finally { current = null; currentJob = null; fraction = 0f; parsing = false }
+    }
+
+    private suspend fun fetch(issue: RemoteIssue) {
+        try {
+            val bytes = withContext(Dispatchers.IO) {
+                runInterruptible {
+                    EconomistDownloads.download(issue.best) { read, total ->
+                        mainScope.launch {
+                            if (current?.collection == issue.collection && !parsing) {
+                                received = read; fraction = if (total > 0) (read.toFloat() / total).coerceIn(0f, 1f) else null
                             }
                         }
                     }
-                    fraction = null
-                    val parsed = withContext(Dispatchers.Default) {
-                        EconomistIssue.readWithImages(bytes, collection = issue.collection) ?: error("这个文件不是经济学人")
-                    }
-                    val added = onImported(ImportResult.Issue(parsed.articles, parsed.images))
-                    IssueImports(context).record(issue.collection)
-                    results[issue.collection] = if (added > 0) "新增 $added 篇" else "已是最新"
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { failures[issue.collection] = e.message ?: "没有完成" }
+                }
             }
-        } finally { current = null; fraction = 0f }
+            parsing = true
+            val parsed = withContext(Dispatchers.Default) {
+                EconomistIssue.readWithImages(bytes, collection = issue.collection) ?: error("这个文件不是经济学人")
+            }
+            val added = onImported(ImportResult.Issue(parsed.articles, parsed.images))
+            IssueImports(context).record(issue.collection)
+            results[issue.collection] = if (added > 0) "新增 $added 篇" else "已是最新"
+        } catch (e: CancellationException) { if (current?.collection == issue.collection) failures[issue.collection] = "已取消" }
+        catch (e: Exception) { failures[issue.collection] = e.message ?: "没有完成" }
     }
 }
