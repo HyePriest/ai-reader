@@ -1,5 +1,7 @@
 # ai reader — notes for development sessions
 
+These notes are for any coding agent (Claude Code reads `CLAUDE.md`, Codex reads `AGENTS.md`, which links here). Keep one copy.
+
 Android app (Kotlin, Jetpack Compose) for reading English articles, Economist issues and 考研 past papers, with DeepSeek-powered lookup and Q&A. Package `com.jknl.englishreader`. Development branch: `claude/epic-sagan-8zeiya`.
 
 ## Build and test
@@ -11,7 +13,7 @@ export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 ./gradlew :app:assemblePreview          # R8-shrunk build signed with the debug key (~5.6 MB)
 ```
 
-- If the session's machine lacks them: `apt-get install -y openjdk-25-jdk-headless`, and the SDK via cmdline-tools (`platforms;android-37.0`, `build-tools;37.0.0`, `ndk;28.2.13676358`, `cmake;3.22.1`) from dl.google.com (allowed in the ai-reader environment).
+- On a fresh machine run `tools/setup-android-build.sh` (JDK 25 + Android SDK + `local.properties`). Otherwise, if the session's machine lacks them: `apt-get install -y openjdk-25-jdk-headless`, and the SDK via cmdline-tools (`platforms;android-37.0`, `build-tools;37.0.0`, `ndk;28.2.13676358`, `cmake;3.22.1`) from dl.google.com (allowed in the ai-reader environment).
 - The cloud environment's setup script installs JDK 25 and the Android SDK at `/opt/android-sdk`; `local.properties` holds `sdk.dir`.
 - Maven Central sometimes answers 429 (rate limit). Wait ~30 s and rerun; it is not a build error.
 - The user installs the **debug** APK. It must be signed with the user's shared debug key or it will not install over the app on their phone.
