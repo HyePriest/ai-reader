@@ -27,4 +27,5 @@ local.properties
 *.apk
 *.aab
 *.log
-
+# Shared debug signing key: supplied by the user per session, never committed.
+app/debug.keystore

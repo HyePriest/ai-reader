@@ -30,6 +30,15 @@ android {
     }
 
     signingConfigs {
+        // If app/debug.keystore exists (kept out of git), debug and preview builds use it, so builds
+        // from any machine install over each other. Without it Gradle uses the machine's own debug key.
+        val sharedDebugKey = file("debug.keystore")
+        if (sharedDebugKey.exists()) getByName("debug") {
+            storeFile = sharedDebugKey
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         val signingPath = providers.environmentVariable("AI_READER_KEYSTORE").orNull
         if (!signingPath.isNullOrBlank()) {
             create("publicRelease") {

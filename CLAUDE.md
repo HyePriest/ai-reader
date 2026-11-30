@@ -13,7 +13,10 @@ export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 
 - The cloud environment's setup script installs JDK 25 and the Android SDK at `/opt/android-sdk`; `local.properties` holds `sdk.dir`.
 - Maven Central sometimes answers 429 (rate limit). Wait ~30 s and rerun; it is not a build error.
-- The user installs the **debug** APK. Debug and preview share a signing key, so either installs over the other; the published release build uses a different key.
+- The user installs the **debug** APK. It must be signed with the user's shared debug key or it will not install over the app on their phone.
+  The key is **not in git** (the repo is public). At the start of a session, ask the user to upload `debug.keystore` and copy it to `app/debug.keystore`;
+  `app/build.gradle.kts` uses it when present. Check with `/opt/android-sdk/build-tools/36.0.0/apksigner verify --print-certs <apk>`:
+  the certificate SHA-256 must start with `80bbf58e510e541c`. Without the file Gradle signs with a per-machine key that the phone rejects.
 
 ### Tests that need local files (skipped when the variable is unset)
 
