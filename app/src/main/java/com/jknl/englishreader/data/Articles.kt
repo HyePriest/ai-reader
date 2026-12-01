@@ -12,7 +12,9 @@ import java.util.zip.ZipInputStream
 object Articles {
     const val PASTED = "article"
     const val ECONOMIST = "economist"
-    val formats = setOf(PASTED, ECONOMIST, ExamPaper.FORMAT)
+    /** Notes from a zip of Markdown files ([MarkdownPack]), e.g. model essays: already partly Chinese, never translated. */
+    const val NOTES = "notes"
+    val formats = setOf(PASTED, ECONOMIST, ExamPaper.FORMAT, NOTES)
     const val MAX_TEXT = 200_000
     /** Whole articles fit into one AI request; longer pasted text is cut at this size. */
     const val MAX_AI_CONTEXT = 24_000

@@ -40,8 +40,9 @@ class ArticleTranslations(context: Context) {
     companion object {
         const val SUBTITLE = "@subtitle"
         /** Articles that get a translation: everything except past papers, whose passages are for practice. */
-        fun eligible(book: Book) = book.isArticle && book.sourceFormat != ExamPaper.FORMAT && !book.chapters.all { it.isChinese }
-        fun eligible(book: ShelfBook) = book.isArticle && book.sourceFormat != ExamPaper.FORMAT && !book.isChinese
+        fun eligible(book: Book) = book.isArticle && book.sourceFormat !in untranslated && !book.chapters.all { it.isChinese }
+        fun eligible(book: ShelfBook) = book.isArticle && book.sourceFormat !in untranslated && !book.isChinese
+        private val untranslated = setOf(ExamPaper.FORMAT, Articles.NOTES)
 
         /** What still needs translating: body paragraphs and the rubric, minus what is stored. */
         fun missing(book: Book, done: Map<String, String>): List<Pair<String, String>> {

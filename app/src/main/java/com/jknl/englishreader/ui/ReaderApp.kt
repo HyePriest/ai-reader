@@ -210,7 +210,7 @@ fun ReaderApp(incoming: android.content.Intent? = null, onIncomingHandled: () ->
     var titleStatus by remember { mutableStateOf<String?>(null) }
     var titleRetry by remember { mutableIntStateOf(0) }
     LaunchedEffect(books, titleRetry) {
-        val missing = books.filter { it.isArticle && it.sourceFormat != ExamPaper.FORMAT && it.titleZh.isBlank() && it.id !in titleAttempted }
+        val missing = books.filter { it.isArticle && it.sourceFormat != ExamPaper.FORMAT && it.sourceFormat != Articles.NOTES && it.titleZh.isBlank() && it.id !in titleAttempted }
         if (missing.isEmpty()) { if (titleStatus?.startsWith("正在") == true) titleStatus = null; return@LaunchedEffect }
         if (!titleTranslator.available()) { titleStatus = "在设置里填写 DeepSeek API Key 后，会自动生成中文标题。"; return@LaunchedEffect }
         titleAttempted += missing.map { it.id }

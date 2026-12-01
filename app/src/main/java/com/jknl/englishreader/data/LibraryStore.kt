@@ -57,7 +57,7 @@ class LibraryStore(private val context: Context) {
     fun importAny(uri: Uri): ImportResult {
         val bytes = readUri(uri)
         if (bytes.size >= 2 && bytes[0] == 80.toByte() && bytes[1] == 75.toByte())
-            EconomistIssue.readWithImages(bytes)?.let { return ImportResult.Issue(it.articles, it.images) }
+            (EconomistIssue.readWithImages(bytes) ?: MarkdownPack.read(bytes, fileName(uri)))?.let { return ImportResult.Issue(it.articles, it.images) }
         // Converted past papers often start with an HTML comment, so only binary formats are excluded here.
         else if (bytes.isNotEmpty() && bytes.size < 2 * 1024 * 1024 && !bytes.take(5).toByteArray().toString(Charsets.US_ASCII).startsWith("%PDF")) {
             val text = DocumentImporter.decode(bytes)

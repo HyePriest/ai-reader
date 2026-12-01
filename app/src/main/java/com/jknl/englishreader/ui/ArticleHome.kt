@@ -113,7 +113,7 @@ private fun ArticleHomeContent(articles: List<ShelfBook>, store: LibraryStore, o
                 }
             }
         }
-        if (titleStatus != null && articles.any { it.titleZh.isBlank() && it.sourceFormat != ExamPaper.FORMAT }) item(key = "title-status") {
+        if (titleStatus != null && articles.any { it.titleZh.isBlank() && it.sourceFormat != ExamPaper.FORMAT && it.sourceFormat != Articles.NOTES }) item(key = "title-status") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(titleStatus, fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 if (!titleStatus.startsWith("正在")) TextButton(onClick = if (titleStatus.contains("API Key")) onSettings else onRetryTitles) {
@@ -166,7 +166,8 @@ private fun CollectionCard(name: String, list: List<ShelfBook>, store: LibrarySt
                     "${ordered.size} 部分 · $total 道选择题 · 已答 $done"
                 } else {
                     val read = ordered.count { it.progress(store.position(it)) > .9f }
-                    "${ordered.size} 篇 · 已读 $read · 考研常见题材 ${ordered.count { Articles.examTopic(it.section) && Articles.examLength(it.wordCount) }}"
+                    if (ordered.first().sourceFormat == Articles.NOTES) "${ordered.size} 篇 · 已读 $read"
+                    else "${ordered.size} 篇 · 已读 $read · 考研常见题材 ${ordered.count { Articles.examTopic(it.section) && Articles.examLength(it.wordCount) }}"
                 }
                 Text(summary, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!exam) Text(ordered.take(3).joinToString(" · ") { it.titleZh.ifBlank { it.title } }, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -181,6 +182,7 @@ internal fun IssueScreen(name: String, articles: List<ShelfBook>, store: Library
     onDelete: (List<ShelfBook>) -> Unit) {
     BackHandler(onBack = onBack)
     val exam = articles.firstOrNull()?.sourceFormat == ExamPaper.FORMAT
+    val notes = articles.firstOrNull()?.sourceFormat == Articles.NOTES
     val context = LocalContext.current.applicationContext
     var examOnly by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Pair<String, List<ShelfBook>>?>(null) }
@@ -204,15 +206,15 @@ internal fun IssueScreen(name: String, articles: List<ShelfBook>, store: Library
                     Box {
                         GlyphButton("more", "更多", { menu = true })
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            if (!exam) DropdownMenuItem(text = { Text("翻译整期") }, leadingIcon = { SmallGlyph("type", "翻译") },
+                            if (!exam && !notes) DropdownMenuItem(text = { Text("翻译整期") }, leadingIcon = { SmallGlyph("type", "翻译") },
                                 enabled = TranslationJobs.issues[name]?.running != true, modifier = Modifier.testTag("translate-issue"),
                                 onClick = { menu = false; TranslationJobs.startIssue(context, store, name, articles) })
-                            DropdownMenuItem(text = { Text(if (exam) "删除这份真题" else "删除本期", color = MaterialTheme.colorScheme.error) },
+                            DropdownMenuItem(text = { Text(if (exam) "删除这份真题" else if (notes) "删除这个合集" else "删除本期", color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = { SmallGlyph("trash", "删除") }, onClick = { menu = false; confirmDelete = name to articles })
                         }
                     }
                 }
-                if (!exam) Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!exam && !notes) Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = !examOnly, onClick = { examOnly = false }, label = { Text("全部 ${articles.size}") })
                     FilterChip(selected = examOnly, onClick = { examOnly = true }, label = { Text("考研常见题材 · 400–1200 词") }, modifier = Modifier.testTag("exam-filter"))
                 }
