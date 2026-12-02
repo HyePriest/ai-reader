@@ -43,6 +43,36 @@ class AiReaderTest {
         assertEquals("Why?", messages.getJSONObject(messages.length()-1).getString("content"))
         assertTrue(body.contains("Earlier answer"))
     }
+    @Test fun webSearchDeclaresTheToolOnFlashAndRepliesKeepCitedSources() {
+        val q = ReadingQuestions.selection(story(), listOf(PassageRange(0,1,0,14)))
+        val off = JSONObject(ReadingQuestions.body("deepseek-v4-pro", q, emptyList(), "Why?"))
+        assertFalse(off.has("tools"))
+        assertEquals("deepseek-v4-pro", off.getString("model"))
+        val on = JSONObject(ReadingQuestions.body("deepseek-v4-pro", q, emptyList(), "Why?", webSearch = true))
+        assertEquals("deepseek_web_search", on.getJSONArray("tools").getJSONObject(0).getString("type"))
+        assertEquals(ReadingQuestions.SEARCH_MODEL, on.getString("model"))
+        assertEquals("disabled", on.getJSONObject("thinking").getString("type"))
+        assertTrue(on.getJSONArray("messages").getJSONObject(0).getString("content").contains("联网搜索"))
+
+        val raw = """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"答案。",
+            "annotations":[{"type":"url_citation","url_citation":{"url":"https://a.example/1","title":"https://a.example/1","start_index":0,"end_index":3}},
+                           {"type":"url_citation","url_citation":{"url":"https://a.example/1","title":"dup"}}],
+            "server_tool_calls":[{"index":0,"calls":[{"type":"deepseek_web_search","kind":"search","status":"completed",
+                "sources":[{"type":"url","url":"https://a.example/1","title":"真标题"},{"type":"url","url":"https://b.example/2","title":"未引用"},
+                           {"type":"url","url":"javascript:alert(1)","title":"x"}]}]}]}}]}"""
+        val reply = ReadingQuestions.reply(raw)
+        assertEquals("答案。", reply.text)
+        assertEquals(listOf(AnswerSource("真标题", "https://a.example/1")), reply.sources)
+        // Nothing cited: the pages it found are shown instead, minus non-web links.
+        val uncited = ReadingQuestions.reply(raw.replace(Regex("\"annotations\":\\[.*?\\],\\s*", RegexOption.DOT_MATCHES_ALL), ""))
+        assertEquals(listOf("https://a.example/1", "https://b.example/2"), uncited.sources.map { it.url })
+        assertTrue(ReadingQuestions.reply("""{"choices":[{"message":{"content":"plain"}}]}""").sources.isEmpty())
+    }
+    @Test fun savedChatsKeepAnswerSources() {
+        val thread = ChatThread("article", "qa", emptyList(), "", "", true,
+            listOf(ReadingExchange("q", "a", listOf(AnswerSource("T", "https://t.example"))), ReadingExchange("q2", "a2")), 1)
+        assertEquals(thread.exchanges, ChatStore.decode("qa", ChatStore.encode(listOf(thread))).single().exchanges)
+    }
     @Test fun emptyAndOversizeSelectionsAndQuestionsAreRejected() {
         assertThrows(IllegalArgumentException::class.java) { ReadingQuestions.selection(story(), emptyList()) }
         val book = story().copy(chapters = listOf(Chapter("c", "One", listOf(Paragraph("p", "a".repeat(12001))), emptyList())))

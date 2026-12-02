@@ -559,6 +559,9 @@ private fun Glyph(name: String, modifier: Modifier = Modifier) {
             "close" -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
             "back" -> { line(15f, 5f, 8f, 12f); line(8f, 12f, 15f, 19f) }
             "forward" -> { line(8f, 5f, 15f, 12f); line(15f, 12f, 8f, 19f) }
+            "globe" -> { val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.65f * u)
+                drawCircle(color, 8.5f * u, Offset(12f * u, 12f * u), style = stroke); line(3.5f, 12f, 20.5f, 12f)
+                drawOval(color, Offset(8f * u, 3.5f * u), androidx.compose.ui.geometry.Size(8f * u, 17f * u), style = stroke) }
             "search" -> { drawCircle(color, 6f * u, Offset(10f * u, 10f * u), style = androidx.compose.ui.graphics.drawscope.Stroke(1.65f * u)); line(15f, 15f, 21f, 21f) }
             "list" -> { for (y in listOf(6f, 12f, 18f)) { line(4f, y, 5f, y); line(9f, y, 20f, y) } }
             "type" -> { line(3f, 19f, 9f, 5f); line(9f, 5f, 15f, 19f); line(5f, 14f, 13f, 14f); line(17f, 11f, 23f, 11f); line(20f, 11f, 20f, 19f) }

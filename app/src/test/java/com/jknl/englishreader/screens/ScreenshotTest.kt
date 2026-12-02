@@ -318,6 +318,26 @@ class ScreenshotTest {
         shoot("chat-menu")
     }
 
+    @Test fun chatWithWebSources() {
+        assumeTrue(out != null)
+        val book = Articles.fromText("Title here\n\nThe biomedical engineer, based at the Italian Institute of Technology in Genoa, has devised an assortment of nanotechnologies.\n\nMore text.")
+        val q = ReadingQuestions.selection(book, listOf(PassageRange(0, 1, 0, 60)))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            EnglishReaderTheme("paper") { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                ReadingQuestionContent(q, ChatThread.from(book.id, q).copy(exchanges = listOf(ReadingExchange("意大利理工学院是什么机构？",
+                    "意大利理工学院（IIT）是 2003 年成立、总部在热那亚的国家级研究机构，主攻机器人、纳米技术和生命科学。文中提到工程师在这里工作，说明她的研究背景偏应用。",
+                    listOf(AnswerSource("Istituto Italiano di Tecnologia - About", "https://www.iit.it/about"),
+                        AnswerSource("意大利理工学院_百度百科", "https://baike.baidu.com/item/iit"))))),
+                    pending = "她发明的纳米技术后来有什么进展？", error = null, highlight = -1,
+                    question = "", onQuestion = {}, onSend = {}, onStop = {}, onClear = {}, onUseArticle = {}, onReselect = {}, onAppend = {}, onClose = {},
+                    webSearch = true, searching = true)
+            } }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        shoot("chat-web-search")
+    }
+
     @Test fun menuRows() {
         assumeTrue(out != null)
         compose.mainClock.autoAdvance = false

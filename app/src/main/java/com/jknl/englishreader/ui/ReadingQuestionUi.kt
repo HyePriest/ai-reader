@@ -20,7 +20,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -61,8 +66,11 @@ internal fun ReadingQuestionScreen(session: ChatSession, initialQuestion: String
     LaunchedEffect(session) { if (!initialQuestion.isNullOrBlank()) ChatSessions.send(context, session, initialQuestion) }
     DisposableEffect(session) { session.visible = true; session.unseen = false; onDispose { ChatSessions.close(session) } }
     var question by remember(session) { mutableStateOf("") }
+    val deepSeek = remember { DeepSeekSettings(context) }
+    var webSearch by remember { mutableStateOf(deepSeek.webSearch) }
     DraggableSheet(onDismiss = onClose) {
     ReadingQuestionContent(session.question, session.thread, session.pending, session.error, session.highlight, question, { if (it.length <= 2000) question = it },
+        webSearch = webSearch, searching = session.searching, onWebSearch = { webSearch = it; deepSeek.webSearch = it },
         onSend = { text -> ChatSessions.send(context, session, text); if (text == question.trim()) question = "" },
         onStop = { ChatSessions.stop(session) }, onClear = { ChatSessions.clear(context, session) },
         onUseArticle = { ChatSessions.setUseArticle(context, session, it) },
@@ -74,7 +82,8 @@ internal fun ReadingQuestionScreen(session: ChatSession, initialQuestion: String
 @Composable
 internal fun ReadingQuestionContent(selection: ReadingQuestion, thread: ChatThread, pending: String?, error: String?, highlight: Int,
     question: String, onQuestion: (String) -> Unit, onSend: (String) -> Unit, onStop: () -> Unit, onClear: () -> Unit,
-    onUseArticle: (Boolean) -> Unit, onReselect: () -> Unit, onAppend: () -> Unit, onClose: () -> Unit, onOpenThread: (ChatThread) -> Unit = {}) {
+    onUseArticle: (Boolean) -> Unit, onReselect: () -> Unit, onAppend: () -> Unit, onClose: () -> Unit, onOpenThread: (ChatThread) -> Unit = {},
+    webSearch: Boolean = false, searching: Boolean = false, onWebSearch: (Boolean) -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val promptSettings = remember { PromptSettings(context) }
     val kind = ArticlePrompts.kind(selection)
@@ -126,7 +135,7 @@ internal fun ReadingQuestionContent(selection: ReadingQuestion, thread: ChatThre
                 itemsIndexed(history, key = { i, _ -> "turn-$i" }) { i, turn ->
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         UserBubble(turn.question)
-                        AnswerBlock(turn.answer)
+                        AnswerBlock(turn.answer, turn.sources)
                     }
                 }
                 if (pending != null) item(key = "pending") {
@@ -135,7 +144,7 @@ internal fun ReadingQuestionContent(selection: ReadingQuestion, thread: ChatThre
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             AiBadge()
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text(if (selection.sendsArticle) "正在读全文…" else "正在思考…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(when { searching -> "正在联网搜索…"; selection.sendsArticle -> "正在读全文…"; else -> "正在思考…" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -145,7 +154,7 @@ internal fun ReadingQuestionContent(selection: ReadingQuestion, thread: ChatThre
                     }
                 }
             }
-            Composer(question, onQuestion, busy, history.isEmpty(), onSend = { onSend(question.trim()) }, onStop = onStop)
+            Composer(question, onQuestion, busy, history.isEmpty(), webSearch, onWebSearch, onSend = { onSend(question.trim()) }, onStop = onStop)
         }
     }
     if (editing) PromptEditor(prompts, onDismiss = { editing = false }, onSave = { promptSettings.set(kind, it); prompts = it; editing = false },
@@ -194,15 +203,34 @@ private fun AiBadge() {
 }
 
 @Composable
-private fun AnswerBlock(answer: String) {
+private fun AnswerBlock(answer: String, sources: List<AnswerSource> = emptyList()) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1500); copied = false } }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AiBadge()
         SelectionContainer { MarkdownText(answer, Modifier.fillMaxWidth().testTag("ai-answer")) }
+        if (sources.isNotEmpty()) SourceList(sources)
         IconButton(onClick = { clipboard.setText(AnnotatedString(answer)); copied = true }, modifier = Modifier.size(32.dp).offset(x = (-6).dp).testTag("copy-answer")) {
             SmallGlyph(if (copied) "check" else "copy", if (copied) "已复制" else "复制回答")
+        }
+    }
+}
+
+/** Web pages the answer drew on; tapping one opens it in the browser. */
+@Composable
+private fun SourceList(sources: List<AnswerSource>) {
+    val uri = LocalUriHandler.current
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("answer-sources"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("来源", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        sources.forEachIndexed { i, s ->
+            val host = remember(s.url) { runCatching { java.net.URI(s.url).host.orEmpty().removePrefix("www.") }.getOrDefault("") }
+            Row(Modifier.fillMaxWidth().clickable { runCatching { uri.openUri(s.url) } }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(18.dp))
+                Text(s.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f, fill = false))
+                if (host.isNotBlank() && host != s.title) Text("  $host", fontSize = 11.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -217,12 +245,24 @@ internal fun MenuRow(icon: String, label: String, enabled: Boolean = true, check
 }
 
 @Composable
-private fun Composer(value: String, onChange: (String) -> Unit, busy: Boolean, first: Boolean, onSend: () -> Unit, onStop: () -> Unit) {
+private fun Composer(value: String, onChange: (String) -> Unit, busy: Boolean, first: Boolean, webSearch: Boolean, onWebSearch: (Boolean) -> Unit,
+    onSend: () -> Unit, onStop: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).navigationBarsPadding(), verticalAlignment = Alignment.Bottom) {
+            // Web search toggle: filled while on, so the state is visible before sending.
+            Surface(shape = CircleShape, color = if (webSearch) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                border = if (webSearch) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !busy) { onWebSearch(!webSearch) }.testTag("web-search")
+                    .semantics { contentDescription = if (webSearch) "联网搜索：已开启" else "联网搜索：已关闭"; selected = webSearch }) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    SmallGlyph("globe", "联网")
+                    Text("联网", fontSize = 9.sp, lineHeight = 10.sp, color = if (webSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
             Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
                 TextField(value, onChange, modifier = Modifier.fillMaxWidth().testTag("reading-question-input"), maxLines = 5,
-                    placeholder = { Text(if (first) "提问" else "继续追问", fontSize = 14.sp) },
+                    placeholder = { Text(when { webSearch && first -> "联网提问"; webSearch -> "联网追问"; first -> "提问"; else -> "继续追问" }, fontSize = 14.sp) },
                     textStyle = LocalTextStyle.current.copy(fontSize = 15.sp),
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                         disabledContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,

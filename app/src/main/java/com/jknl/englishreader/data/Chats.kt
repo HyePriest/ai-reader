@@ -70,7 +70,9 @@ class ChatStore(context: Context) {
             threads.forEach { t -> put(JSONObject().put("id", t.id).put("text", t.text).put("location", t.location).put("useArticle", t.useArticle)
                 .put("updatedAt", t.updatedAt)
                 .put("passages", JSONArray().apply { t.passages.forEach { put(JSONArray(listOf(it.chapter, it.paragraph, it.start, it.end))) } })
-                .put("exchanges", JSONArray().apply { t.exchanges.takeLast(80).forEach { put(JSONObject().put("q", it.question).put("a", it.answer)) } })) }
+                .put("exchanges", JSONArray().apply { t.exchanges.takeLast(80).forEach { x -> put(JSONObject().put("q", x.question).put("a", x.answer).apply {
+                    if (x.sources.isNotEmpty()) put("s", JSONArray().apply { x.sources.forEach { put(JSONArray(listOf(it.title, it.url))) } })
+                }) } })) }
         }.toString()
 
         fun decode(bookId: String, raw: String): List<ChatThread> {
@@ -80,7 +82,8 @@ class ChatStore(context: Context) {
                 val e = t.getJSONArray("exchanges")
                 ChatThread(t.getString("id"), bookId, (0 until p.length()).map { j -> p.getJSONArray(j).let { r -> PassageRange(r.getInt(0), r.getInt(1), r.getInt(2), r.getInt(3)) } },
                     t.optString("text"), t.optString("location"), t.optBoolean("useArticle"),
-                    (0 until e.length()).map { j -> e.getJSONObject(j).let { x -> ReadingExchange(x.getString("q"), x.getString("a")) } }, t.optLong("updatedAt"))
+                    (0 until e.length()).map { j -> e.getJSONObject(j).let { x -> ReadingExchange(x.getString("q"), x.getString("a"),
+                        x.optJSONArray("s")?.let { s -> (0 until s.length()).map { k -> s.getJSONArray(k).let { AnswerSource(it.getString(0), it.getString(1)) } } }.orEmpty()) } }, t.optLong("updatedAt"))
             } }
         }
 

@@ -17,6 +17,8 @@ internal class ChatSession(val book: Book, question: ReadingQuestion, thread: Ch
     var highlight by mutableIntStateOf(-1)
     /** An answer arrived while the chat screen was closed. */
     var unseen by mutableStateOf(false)
+    /** Whether the pending question was sent with web search. */
+    var searching by mutableStateOf(false)
     var visible = false
     internal var job: Job? = null
 }
@@ -54,10 +56,11 @@ internal object ChatSessions {
         if (cached >= 0) { session.highlight = cached; session.error = null; return }
         session.pending = question; session.error = null; session.highlight = -1
         val app = context.applicationContext
+        session.searching = DeepSeekSettings(app).webSearch
         session.job = scope.launch {
             try {
-                val answer = ReadingAssistant(app).ask(session.question, session.thread.exchanges, question)
-                session.thread = session.thread.copy(exchanges = session.thread.exchanges + ReadingExchange(question, answer),
+                val answer = ReadingAssistant(app).ask(session.question, session.thread.exchanges, question, session.searching)
+                session.thread = session.thread.copy(exchanges = session.thread.exchanges + ReadingExchange(question, answer.text, answer.sources),
                     updatedAt = System.currentTimeMillis(), text = session.question.text, location = session.question.location)
                 persist(app, session)
                 if (!session.visible) session.unseen = true

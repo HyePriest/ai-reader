@@ -59,6 +59,10 @@ class DeepSeekSettings(context: Context, name: String = "deepseek-settings") {
     var model: String
         get() = prefs.getString("model", "deepseek-flash") ?: "deepseek-flash"
         set(value) { require(value.matches(Regex("[A-Za-z0-9._-]{1,80}"))) { "模型名称格式无效" }; prefs.edit().putString("model", value).apply() }
+    /** Lets the AI chat search the web; remembered across conversations. Off by default. */
+    var webSearch: Boolean
+        get() = prefs.getBoolean("webSearch", false)
+        set(value) { prefs.edit().putBoolean("webSearch", value).apply() }
     var goal: LearningGoal
         get() = runCatching { LearningGoal.valueOf(prefs.getString("goal", LearningGoal.KAOYAN.name)!!) }.getOrDefault(LearningGoal.KAOYAN)
         set(value) { prefs.edit().putString("goal", value.name).apply() }
