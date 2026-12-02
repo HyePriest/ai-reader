@@ -4,6 +4,8 @@ package com.jknl.englishreader.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -24,6 +26,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,125 +106,250 @@ private fun ArticleHomeContent(articles: List<ShelfBook>, store: LibraryStore, o
             onDelete = { onDelete(it); if (it.size == issue.second.size) openIssue = null })
         return
     }
-    var text by rememberSaveable { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf<Pair<String, List<ShelfBook>>?>(null) }
-    val clipboard = LocalClipboardManager.current
+    val resume = remember(recent) { recent.firstOrNull { it.progress(store.position(it)) < .95f } }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     LazyColumn(Modifier.fillMaxSize().testTag("article-home"), contentPadding = PaddingValues(
-        top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + 8.dp, bottom = 24.dp, start = 16.dp, end = 16.dp),
+        top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + 6.dp, bottom = 32.dp, start = 18.dp, end = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item(key = "header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("读一篇", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, fontFamily = com.jknl.englishreader.ui.theme.ReadingSerif)
-                }
+                Text("读一篇", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, fontFamily = com.jknl.englishreader.ui.theme.ReadingSerif,
+                    modifier = Modifier.weight(1f))
                 GlyphButton("search", "搜索文章和问 AI 记录", onSearch)
-                TextButton(onClick = onNotebook, modifier = Modifier.testTag("article-vocabulary")) { Text("生词本") }
+                Box(Modifier.testTag("article-vocabulary")) { GlyphButton("notebook", "生词本", onNotebook) }
                 GlyphButton("settings", "阅读设置", onSettings)
             }
         }
-        item(key = "paste") {
-            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(text, { if (it.length <= Articles.MAX_TEXT) text = it }, modifier = Modifier.fillMaxWidth().testTag("article-input"),
-                        placeholder = { Text("粘贴英文文章、网页链接，或整份真题…") }, minLines = 3, maxLines = 6, shape = RoundedCornerShape(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = {
-                            val clip = clipboard.getText()?.text.orEmpty()
-                            if (clip.isNotBlank()) onOpenText(clip)
-                        }, modifier = Modifier.weight(1f).testTag("read-clipboard")) { Text("读剪贴板", maxLines = 1) }
-                        Button(enabled = text.isNotBlank(), onClick = { onOpenText(text); text = "" },
-                            modifier = Modifier.weight(1f).testTag("start-reading")) { Text("开始阅读", maxLines = 1) }
-                    }
-                    TextButton(onClick = onImport, modifier = Modifier.fillMaxWidth().testTag("import-article-file")) {
-                        Text("导入文件 · 经济学人 EPUB、真题 md、笔记 zip、TXT、Word、PDF", fontSize = 13.sp)
-                    }
-                }
-            }
-        }
+        item(key = "paste") { PasteBar(onOpenText, onImport) }
         if (titleStatus != null && articles.any { it.titleZh.isBlank() && it.sourceFormat != ExamPaper.FORMAT && it.sourceFormat != Articles.NOTES }) item(key = "title-status") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(titleStatus, fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text(titleStatus, fontSize = 12.sp, lineHeight = 17.sp, color = muted, modifier = Modifier.weight(1f))
                 if (!titleStatus.startsWith("正在")) TextButton(onClick = if (titleStatus.contains("API Key")) onSettings else onRetryTitles) {
                     Text(if (titleStatus.contains("API Key")) "去设置" else "重试")
                 }
             }
         }
-        item(key = "shortcuts") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(onClick = { openIssue = RECENT }, label = { Text("最近阅读 ${recent.size}") }, modifier = Modifier.testTag("open-recent"))
-                AssistChip(onClick = { openIssue = FAVORITES }, label = { Text("收藏 ${favorites.size}") }, modifier = Modifier.testTag("open-favorites"))
+        item(key = "resume-title") {
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (resume != null) "继续阅读" else "我的阅读", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                QuietLink("最近 ${recent.size}", Modifier.testTag("open-recent")) { openIssue = RECENT }
+                QuietLink("收藏 ${favorites.size}", Modifier.testTag("open-favorites")) { openIssue = FAVORITES }
             }
         }
+        resume?.let { r -> item(key = "resume") { ResumeCard(r, store, onClick = { onRead(r) }) } }
         // Stays at the top while the shelf below scrolls.
         stickyHeader(key = "shelves") {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    ArticleShelf.entries.forEach { s ->
-                        FilterChip(selected = current == s, onClick = { choose(s) }, modifier = Modifier.testTag("shelf-${s.name.lowercase()}"),
-                            label = { Text(if (counts.getValue(s) > 0) "${s.label} ${counts.getValue(s)}" else s.label) })
+                Column(Modifier.padding(top = 14.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                        ArticleShelf.entries.forEach { s -> ShelfTab(s.label, counts.getValue(s), current == s, Modifier.testTag("shelf-${s.name.lowercase()}")) { choose(s) } }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
-        if (current == ArticleShelf.ECONOMIST) item(key = "economist-actions") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (counts.getValue(current) > 0) "共 ${counts.getValue(current)} 期" else "还没有导入经济学人", fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                TextButton(onClick = onEconomist, modifier = Modifier.testTag("economist-update")) { Text("更新") }
+        val groupsHere = byShelf[current].orEmpty()
+        when (current) {
+            ArticleShelf.ECONOMIST -> {
+                item(key = "economist-actions") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (groupsHere.isNotEmpty()) "共 ${groupsHere.size} 期" else "还没有导入经济学人", fontSize = 12.sp, color = muted, modifier = Modifier.weight(1f))
+                        QuietLink("更新期刊", Modifier.testTag("economist-update"), onClick = onEconomist)
+                    }
+                }
+                groupsHere.firstOrNull()?.let { (name, list) -> item(key = "group-$name") {
+                    LatestIssueCard(name, list, store, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
+                } }
+                items(groupsHere.drop(1), key = { "group-${it.first}" }) { (name, list) ->
+                    CollectionCard(name, list, store, exam = false, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
+                }
             }
-        }
-        if (current == ArticleShelf.SINGLE) items(singles, key = { it.id }) { article ->
-            ArticleCard(article, store, onClick = { onRead(article) }, onLongClick = { confirmDelete = article.title to listOf(article) })
-        } else items(byShelf[current].orEmpty(), key = { "group-${it.first}" }) { (name, list) ->
-            CollectionCard(name, list, store, exam = current == ArticleShelf.EXAM, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
+            ArticleShelf.EXAM -> {
+                val years = examYears(groupsHere)
+                years.forEach { (year, papers) ->
+                    item(key = "year-$year") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(year, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = muted, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+                            papers.chunked(2).forEach { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    row.forEach { (name, label, list) ->
+                                        PaperTile(name, label, list, Modifier.weight(1f), onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
+                                    }
+                                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ArticleShelf.NOTES -> items(groupsHere, key = { "group-${it.first}" }) { (name, list) ->
+                CollectionCard(name, list, store, exam = false, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
+            }
+            ArticleShelf.SINGLE -> items(singles, key = { it.id }) { article ->
+                ArticleCard(article, store, onClick = { onRead(article) }, onLongClick = { confirmDelete = article.title to listOf(article) })
+            }
         }
         if (counts.getValue(current) == 0 && current != ArticleShelf.ECONOMIST) item(key = "empty") {
             Text(when (current) {
                 ArticleShelf.EXAM -> "还没有真题"
                 ArticleShelf.NOTES -> "还没有范文"
                 else -> "还没有单篇文章"
-            }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
+            }, fontSize = 13.sp, color = muted, modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
     confirmDelete?.let { (name, list) -> DeleteDialog(name, list.size, onDismiss = { confirmDelete = null }) { onDelete(list); confirmDelete = null } }
 }
 
+/** The card surface of the home screen: a light sheet with a hairline edge instead of a tinted block. */
 @Composable
-private fun CollectionCard(name: String, list: List<ShelfBook>, store: LibraryStore, exam: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val context = LocalContext.current.applicationContext
-    val answers = remember { ExamAnswers(context) }
-    val ordered = remember(list) { list.sortedBy { it.importedAt } }
-    if (exam) {
-        // One line per paper: a long run of years stays short.
-        val total = ordered.sumOf { it.questionCount }
-        val done = remember(list) { ordered.sumOf { answers.chosen(it.id).size } }
-        Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).testTag("collection-$name"), shape = RoundedCornerShape(12.dp)) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = com.jknl.englishreader.ui.theme.ReadingSerif,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(if (total > 0) "已答 $done / $total" else "${ordered.size} 部分", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun PaperCard(modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    Surface(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) { content() }
+}
+
+@Composable
+private fun QuietLink(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = modifier.clip(RoundedCornerShape(8.dp))
+        .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp))
+}
+
+/** Paste box as one rounded bar: paste from the clipboard, type or paste a link, or import a file with ＋. */
+@Composable
+private fun PasteBar(onOpenText: (String) -> Unit, onImport: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(Modifier.weight(1f), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextField(text, { if (it.length <= Articles.MAX_TEXT) text = it }, modifier = Modifier.weight(1f).testTag("article-input"),
+                    placeholder = { Text("粘贴文章、链接或整份真题", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    maxLines = 6, textStyle = LocalTextStyle.current.copy(fontSize = 15.sp),
+                    colors = TextFieldDefaults.colors(focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent))
+                if (text.isBlank()) Box(Modifier.testTag("read-clipboard")) {
+                    GlyphButton("paste", "读剪贴板") { clipboard.getText()?.text.orEmpty().takeIf { it.isNotBlank() }?.let(onOpenText) }
+                } else Box(Modifier.testTag("start-reading")) { GlyphButton("arrow", "开始阅读") { onOpenText(text); text = "" } }
             }
         }
-        return
-    }
-    Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).testTag("collection-$name"), shape = RoundedCornerShape(16.dp)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, fontFamily = com.jknl.englishreader.ui.theme.ReadingSerif)
-                val summary = if (exam) {
-                    val total = ordered.sumOf { it.questionCount }
-                    val done = remember(list) { ordered.sumOf { answers.chosen(it.id).size } }
-                    "${ordered.size} 部分 · $total 道选择题 · 已答 $done"
-                } else {
-                    val read = ordered.count { it.progress(store.position(it)) > .9f }
-                    if (ordered.first().sourceFormat == Articles.NOTES) "${ordered.size} 篇 · 已读 $read"
-                    else "${ordered.size} 篇 · 已读 $read · 考研常见题材 ${ordered.count { Articles.examTopic(it.section) && Articles.examLength(it.wordCount) }}"
-                }
-                Text(summary, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!exam) Text(ordered.take(3).joinToString(" · ") { it.titleZh.ifBlank { it.title } }, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Surface(shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(54.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onImport).testTag("import-article-file")) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("＋", fontSize = 24.sp, color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.semantics { contentDescription = "导入文件：经济学人 EPUB、真题 md、笔记 zip、TXT、Word、PDF" })
             }
-            if (!exam) Thumbnail(ordered.map { it.id }, 84.dp, 84.dp, Modifier.padding(start = 12.dp))
+        }
+    }
+}
+
+/** The article read most recently and not finished, with how far along it is. */
+@Composable
+private fun ResumeCard(article: ShelfBook, store: LibraryStore, onClick: () -> Unit) {
+    val progress = remember(article) { article.progress(store.position(article)) }
+    PaperCard(Modifier.testTag("resume-${article.id}"), onClick = onClick) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Thumbnail(listOf(article.id), 64.dp, 64.dp, Modifier.padding(end = 12.dp), corner = 12.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val kicker = listOf(article.collection, article.section).filter { it.isNotBlank() }.joinToString(" · ")
+                if (kicker.isNotBlank()) Text(kicker, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(article.titleZh.ifBlank { article.title }, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, fontFamily = com.jknl.englishreader.ui.theme.ReadingSerif)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LinearProgressIndicator(progress = { progress.coerceIn(.02f, 1f) }, modifier = Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
+                    Text("${(progress * 100).toInt()}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfTab(label: String, count: Int, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick).semantics { this.selected = selected }.padding(top = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(label, fontSize = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = color)
+            if (count > 0) Text(" $count", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 2.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.width(22.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent))
+    }
+}
+
+/** Past papers grouped by year (newest first), e.g. "2024 考研英语一" → 2024 / 英语一. Names without a year go last. */
+internal fun examYears(groups: List<Pair<String, List<ShelfBook>>>): List<Pair<String, List<Triple<String, String, List<ShelfBook>>>>> {
+    val parsed = groups.map { (name, list) ->
+        val m = Regex("^(\\d{4})\\s*(.*)$").find(name.trim())
+        val year = m?.groupValues?.get(1) ?: "其他"
+        Triple(name, m?.groupValues?.get(2)?.replace("考研", "")?.trim()?.ifBlank { name } ?: name, list) to year
+    }
+    return parsed.groupBy({ it.second }, { it.first }).toList()
+        .sortedWith(compareBy<Pair<String, List<Triple<String, String, List<ShelfBook>>>>> { it.first == "其他" }.thenByDescending { it.first })
+        .map { (year, papers) -> year to papers.sortedBy { it.second } }
+}
+
+@Composable
+private fun PaperTile(name: String, label: String, list: List<ShelfBook>, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val answers = remember { ExamAnswers(context) }
+    val total = list.sumOf { it.questionCount }
+    val done = remember(list) { list.sumOf { answers.chosen(it.id).size } }
+    PaperCard(modifier.testTag("collection-$name"), onClick = onClick, onLongClick = onLongClick) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (total > 0) {
+                LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                    trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
+                Text(if (done == 0) "$total 题" else "已答 $done / $total", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else Text("${list.size} 部分", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The newest issue, large with its cover picture. */
+@Composable
+private fun LatestIssueCard(name: String, list: List<ShelfBook>, store: LibraryStore, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val ordered = remember(list) { list.sortedBy { it.importedAt } }
+    val read = remember(list) { ordered.count { it.progress(store.position(it)) > .9f } }
+    PaperCard(Modifier.testTag("collection-$name"), onClick = onClick, onLongClick = onLongClick) {
+        Column {
+            Thumbnail(ordered.map { it.id }, Dp.Unspecified, 168.dp, Modifier.fillMaxWidth(), corner = 0.dp)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("最新一期", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                Text(name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, fontFamily = com.jknl.englishreader.ui.theme.ReadingSerif)
+                Text(ordered.take(3).joinToString(" · ") { it.titleZh.ifBlank { it.title } }, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${ordered.size} 篇 · 已读 $read · 考研常见题材 ${ordered.count { Articles.examTopic(it.section) && Articles.examLength(it.wordCount) }}",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionCard(name: String, list: List<ShelfBook>, store: LibraryStore, exam: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val ordered = remember(list) { list.sortedBy { it.importedAt } }
+    val read = remember(list) { ordered.count { it.progress(store.position(it)) > .9f } }
+    val notes = ordered.first().sourceFormat == Articles.NOTES
+    PaperCard(Modifier.testTag("collection-$name"), onClick = onClick, onLongClick = onLongClick) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Thumbnail(ordered.map { it.id }, 76.dp, 76.dp, Modifier.padding(end = 14.dp), corner = 12.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, fontFamily = com.jknl.englishreader.ui.theme.ReadingSerif,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (notes) ordered.map { it.section }.distinct().filter { it.isNotBlank() && it != "分类总表" }.joinToString(" · ")
+                    else ordered.take(3).joinToString(" · ") { it.titleZh.ifBlank { it.title } },
+                    fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (notes) "${ordered.size} 篇 · 已读 $read"
+                    else "${ordered.size} 篇 · 已读 $read · 考研常见题材 ${ordered.count { Articles.examTopic(it.section) && Articles.examLength(it.wordCount) }}",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -297,9 +427,8 @@ private fun ArticleCard(article: ShelfBook, store: LibraryStore, onClick: () -> 
     var menu by remember { mutableStateOf(false) }
     Box {
     ArticleMenu(article, menu, onDismiss = { menu = false }, onDelete = onLongClick)
-    Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = { menu = true }).testTag("article-${article.id}"), shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(1.dp)) {
-        Row(Modifier.padding(12.dp)) {
+    PaperCard(Modifier.testTag("article-${article.id}"), onClick = onClick, onLongClick = { menu = true }) {
+        Row(Modifier.padding(14.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 ArticleTitles(article)
                 if (article.subtitle.isNotBlank()) Text(article.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, lineHeight = 17.sp,

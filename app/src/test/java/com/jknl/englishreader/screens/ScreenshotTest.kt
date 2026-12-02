@@ -162,17 +162,30 @@ class ScreenshotTest {
         val papers = (2010..2025).flatMap { y -> listOf("一", "二").map { k ->
             single.copy(id = com.jknl.englishreader.data.contentId("$y$k"), title = "Text 1", sourceFormat = ExamPaper.FORMAT, collection = "$y 考研英语$k", section = "阅读")
         } }
-        (papers + single).forEach { store.save(it) }
-        val shelf = (pack.articles + papers + single).map { ShelfBook.from(it) }
+        // Stand-in issues built from the essay pictures, to see the Economist shelf's layout.
+        val withPicture = pack.articles.filter { pack.images[it.id] != null }
+        val issues = listOf("2026-11-28", "2026-11-21", "2026-11-14").flatMapIndexed { n, date -> withPicture.drop(n * 4).take(4).mapIndexed { i, a ->
+            a.copy(id = com.jknl.englishreader.data.contentId("$date$i"), sourceFormat = Articles.ECONOMIST, collection = "The Economist $date", section = "Leaders",
+                title = listOf("The world's new arms race", "Why cities keep growing", "A cure for loneliness?", "Inside China's chip push")[i],
+                titleZh = listOf("世界新一轮军备竞赛", "城市为何持续扩张", "孤独有解药吗", "中国芯片攻坚内幕")[i]).also { c -> pack.images[a.id]?.let { store.saveImage(c.id, it) } }
+        } }
+        (papers + single + issues).forEach { store.save(it) }
+        val shelf = (pack.articles + papers + single + issues).map { ShelfBook.from(it) }
+        val marks = ReadingMarks(context)
+        marks.markOpened(issues[1].id, 30)
+        store.savePosition(issues[1], ReadingPosition(0, 3, 0))
         compose.mainClock.autoAdvance = false
         compose.setContent {
             EnglishReaderTheme("paper") { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                ArticleHome(shelf, store, marks = ReadingMarks(context), onRead = {}, onOpenText = {}, onImport = {}, onSettings = {}, onNotebook = {}, onDelete = {})
+                ArticleHome(shelf, store, marks = marks, onRead = {}, onOpenText = {}, onImport = {}, onSettings = {}, onNotebook = {}, onDelete = {})
             } }
         }
+        compose.onNodeWithTag("shelf-economist").performClick()
+        shoot("home-economist")
         compose.onNodeWithTag("shelf-notes").performClick()
         shoot("home-notes")
         compose.onNodeWithTag("shelf-exam").performClick()
+        compose.mainClock.advanceTimeBy(1000)
         shoot("home-exams")
         compose.onNodeWithTag("collection-考研英语大作文").assertDoesNotExist()
     }

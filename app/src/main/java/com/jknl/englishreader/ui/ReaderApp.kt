@@ -559,6 +559,11 @@ private fun Glyph(name: String, modifier: Modifier = Modifier) {
             "close" -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
             "back" -> { line(15f, 5f, 8f, 12f); line(8f, 12f, 15f, 19f) }
             "forward" -> { line(8f, 5f, 15f, 12f); line(15f, 12f, 8f, 19f) }
+            "paste" -> { line(8f, 5f, 6f, 5f); line(6f, 5f, 6f, 21f); line(6f, 21f, 18f, 21f); line(18f, 21f, 18f, 5f); line(18f, 5f, 16f, 5f)
+                line(9f, 3f, 15f, 3f); line(15f, 3f, 15f, 7f); line(15f, 7f, 9f, 7f); line(9f, 7f, 9f, 3f); line(9f, 12f, 15f, 12f); line(9f, 16f, 13f, 16f) }
+            "arrow" -> { line(5f, 12f, 19f, 12f); line(13f, 6f, 19f, 12f); line(19f, 12f, 13f, 18f) }
+            "notebook" -> { line(6f, 3f, 18f, 3f); line(18f, 3f, 18f, 21f); line(18f, 21f, 6f, 21f); line(6f, 21f, 6f, 3f); line(9f, 3f, 9f, 21f)
+                line(12f, 8f, 15f, 8f); line(12f, 12f, 15f, 12f) }
             "globe" -> { val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.65f * u)
                 drawCircle(color, 8.5f * u, Offset(12f * u, 12f * u), style = stroke); line(3.5f, 12f, 20.5f, 12f)
                 drawOval(color, Offset(8f * u, 3.5f * u), androidx.compose.ui.geometry.Size(8f * u, 17f * u), style = stroke) }
