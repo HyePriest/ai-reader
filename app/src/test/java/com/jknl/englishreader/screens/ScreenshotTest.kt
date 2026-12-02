@@ -150,6 +150,33 @@ class ScreenshotTest {
         shoot("home")
     }
 
+    /** ESSAY_ZIP: the user's own notes; with made-up past papers so every shelf has something. */
+    @Test fun homeShelves() {
+        assumeTrue(out != null)
+        val path = System.getenv("ESSAY_ZIP")
+        assumeTrue(path != null)
+        val store = LibraryStore(context)
+        val pack = MarkdownPack.read(File(path!!).readBytes(), "范文.zip")!!
+        pack.articles.forEach { store.save(it); pack.images[it.id]?.let { b -> store.saveImage(it.id, b) } }
+        val single = Articles.fromText("Why cities matter\n\nCities are where most people now live. They are engines of growth.")
+        val papers = (2010..2025).flatMap { y -> listOf("一", "二").map { k ->
+            single.copy(id = com.jknl.englishreader.data.contentId("$y$k"), title = "Text 1", sourceFormat = ExamPaper.FORMAT, collection = "$y 考研英语$k", section = "阅读")
+        } }
+        (papers + single).forEach { store.save(it) }
+        val shelf = (pack.articles + papers + single).map { ShelfBook.from(it) }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            EnglishReaderTheme("paper") { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                ArticleHome(shelf, store, marks = ReadingMarks(context), onRead = {}, onOpenText = {}, onImport = {}, onSettings = {}, onNotebook = {}, onDelete = {})
+            } }
+        }
+        compose.onNodeWithTag("shelf-notes").performClick()
+        shoot("home-notes")
+        compose.onNodeWithTag("shelf-exam").performClick()
+        shoot("home-exams")
+        compose.onNodeWithTag("collection-考研英语大作文").assertDoesNotExist()
+    }
+
     @Test fun issueScreen() {
         assumeTrue(out != null)
         val imported = issue()

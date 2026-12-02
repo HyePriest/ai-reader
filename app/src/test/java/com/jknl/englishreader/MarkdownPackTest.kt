@@ -90,6 +90,15 @@ class MarkdownPackTest {
         assertNull(pack.images[pack.articles[1].id])
     }
 
+    @Test fun eachKindOfArticleHasItsOwnShelf() {
+        val single = Articles.fromText("Why cities matter\n\nCities are where most people now live.")
+        fun shelf(b: Book) = com.jknl.englishreader.ui.ArticleShelf.of(ShelfBook.from(b))
+        assertEquals(com.jknl.englishreader.ui.ArticleShelf.SINGLE, shelf(single))
+        assertEquals(com.jknl.englishreader.ui.ArticleShelf.NOTES, shelf(single.copy(collection = "c", sourceFormat = Articles.NOTES)))
+        assertEquals(com.jknl.englishreader.ui.ArticleShelf.EXAM, shelf(single.copy(collection = "c", sourceFormat = ExamPaper.FORMAT)))
+        assertEquals(com.jknl.englishreader.ui.ArticleShelf.ECONOMIST, shelf(single.copy(collection = "c", sourceFormat = Articles.ECONOMIST)))
+    }
+
     @Test fun zipWithoutMarkdownIsNotAPack() {
         assertNull(MarkdownPack.read(zip("a.png" to byteArrayOf(1))))
         assertFalse(MarkdownPack.looksLike("plain".toByteArray()))

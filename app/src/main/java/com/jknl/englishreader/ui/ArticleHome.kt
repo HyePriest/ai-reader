@@ -5,6 +5,7 @@ package com.jknl.englishreader.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -54,6 +55,19 @@ internal val LocalArticleActions = compositionLocalOf<ArticleActions?> { null }
 private const val RECENT = "\u0000recent"
 private const val FAVORITES = "\u0000favorites"
 
+/** The article home shows one shelf at a time, so a long run of past papers never pushes the rest down. */
+internal enum class ArticleShelf(val label: String) {
+    ECONOMIST("经济学人"), EXAM("真题"), NOTES("范文"), SINGLE("单篇");
+    companion object {
+        fun of(book: ShelfBook) = when {
+            book.collection.isBlank() -> SINGLE
+            book.sourceFormat == ExamPaper.FORMAT -> EXAM
+            book.sourceFormat == Articles.NOTES -> NOTES
+            else -> ECONOMIST
+        }
+    }
+}
+
 @Composable
 private fun ArticleHomeContent(articles: List<ShelfBook>, store: LibraryStore, onRead: (ShelfBook) -> Unit, onOpenText: (String) -> Unit,
     onImport: () -> Unit, onSettings: () -> Unit, onNotebook: () -> Unit, onDelete: (List<ShelfBook>) -> Unit,
@@ -69,10 +83,19 @@ private fun ArticleHomeContent(articles: List<ShelfBook>, store: LibraryStore, o
         return
     }
     val groups = remember(articles) { articles.filter { it.collection.isNotBlank() }.groupBy { it.collection }.toList().sortedByDescending { it.first } }
-    val exams = groups.filter { (_, list) -> list.first().sourceFormat == ExamPaper.FORMAT }
-    val issues = groups.filter { (_, list) -> list.first().sourceFormat != ExamPaper.FORMAT }
+    // Issues and papers: newest first. Notes keep their own name order (大作文 before 小作文).
+    val byShelf = remember(groups) { groups.groupBy { ArticleShelf.of(it.second.first()) }.mapValues { (k, v) -> if (k == ArticleShelf.NOTES) v.sortedBy { it.first } else v } }
     val singles = remember(articles) { articles.filter { it.collection.isBlank() }.sortedByDescending { it.importedAt } }
+    val counts = ArticleShelf.entries.associateWith { if (it == ArticleShelf.SINGLE) singles.size else byShelf[it].orEmpty().size }
+    val context = LocalContext.current.applicationContext
+    val shelfPrefs = remember { context.getSharedPreferences("article-home", android.content.Context.MODE_PRIVATE) }
+    var shelf by remember { mutableStateOf(runCatching { ArticleShelf.valueOf(shelfPrefs.getString("shelf", null)!!) }.getOrNull()) }
+    // Without a remembered choice, open the first shelf that has something in it.
+    val current = shelf ?: ArticleShelf.entries.firstOrNull { counts.getValue(it) > 0 } ?: ArticleShelf.ECONOMIST
+    fun choose(next: ArticleShelf) { shelf = next; shelfPrefs.edit().putString("shelf", next.name).apply() }
     val issue = openIssue?.let { name -> groups.firstOrNull { it.first == name } }
+    // Back from a collection that was just imported lands on its own shelf.
+    LaunchedEffect(issue?.first) { issue?.let { choose(ArticleShelf.of(it.second.first())) } }
     if (issue != null) {
         IssueScreen(issue.first, issue.second, store, onBack = { openIssue = null }, onRead = onRead,
             onDelete = { onDelete(it); if (it.size == issue.second.size) openIssue = null })
@@ -108,7 +131,7 @@ private fun ArticleHomeContent(articles: List<ShelfBook>, store: LibraryStore, o
                             modifier = Modifier.weight(1f).testTag("start-reading")) { Text("开始阅读", maxLines = 1) }
                     }
                     TextButton(onClick = onImport, modifier = Modifier.fillMaxWidth().testTag("import-article-file")) {
-                        Text("导入文件 · 经济学人 EPUB、真题 md、TXT、Word、PDF", fontSize = 13.sp)
+                        Text("导入文件 · 经济学人 EPUB、真题 md、笔记 zip、TXT、Word、PDF", fontSize = 13.sp)
                     }
                 }
             }
@@ -127,25 +150,36 @@ private fun ArticleHomeContent(articles: List<ShelfBook>, store: LibraryStore, o
                 AssistChip(onClick = { openIssue = FAVORITES }, label = { Text("收藏 ${favorites.size}") }, modifier = Modifier.testTag("open-favorites"))
             }
         }
-        if (exams.isNotEmpty()) item(key = "exams-title") { SectionLabel("考研真题") }
-        items(exams, key = { "exam-${it.first}" }) { (name, list) ->
-            CollectionCard(name, list, store, exam = true, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
-        }
-        item(key = "issues-title") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("经济学人", Modifier.weight(1f))
-                TextButton(onClick = onEconomist, modifier = Modifier.padding(top = 6.dp).testTag("economist-update")) { Text("更新") }
+        // Stays at the top while the shelf below scrolls.
+        stickyHeader(key = "shelves") {
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ArticleShelf.entries.forEach { s ->
+                        FilterChip(selected = current == s, onClick = { choose(s) }, modifier = Modifier.testTag("shelf-${s.name.lowercase()}"),
+                            label = { Text(if (counts.getValue(s) > 0) "${s.label} ${counts.getValue(s)}" else s.label) })
+                    }
+                }
             }
         }
-        items(issues, key = { "issue-${it.first}" }) { (name, list) ->
-            CollectionCard(name, list, store, exam = false, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
+        if (current == ArticleShelf.ECONOMIST) item(key = "economist-actions") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (counts.getValue(current) > 0) "共 ${counts.getValue(current)} 期" else "还没有导入经济学人", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = onEconomist, modifier = Modifier.testTag("economist-update")) { Text("更新") }
+            }
         }
-        if (singles.isNotEmpty()) item(key = "singles-title") { SectionLabel("最近的文章") }
-        items(singles, key = { it.id }) { article ->
+        if (current == ArticleShelf.SINGLE) items(singles, key = { it.id }) { article ->
             ArticleCard(article, store, onClick = { onRead(article) }, onLongClick = { confirmDelete = article.title to listOf(article) })
+        } else items(byShelf[current].orEmpty(), key = { "group-${it.first}" }) { (name, list) ->
+            CollectionCard(name, list, store, exam = current == ArticleShelf.EXAM, onClick = { openIssue = name }, onLongClick = { confirmDelete = name to list })
         }
-        if (articles.isEmpty()) item(key = "empty") {
-            Text("还没有文章", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
+        if (counts.getValue(current) == 0 && current != ArticleShelf.ECONOMIST) item(key = "empty") {
+            Text(when (current) {
+                ArticleShelf.EXAM -> "还没有真题"
+                ArticleShelf.NOTES -> "还没有范文"
+                else -> "还没有单篇文章"
+            }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
         }
     }
     confirmDelete?.let { (name, list) -> DeleteDialog(name, list.size, onDismiss = { confirmDelete = null }) { onDelete(list); confirmDelete = null } }
@@ -156,6 +190,19 @@ private fun CollectionCard(name: String, list: List<ShelfBook>, store: LibrarySt
     val context = LocalContext.current.applicationContext
     val answers = remember { ExamAnswers(context) }
     val ordered = remember(list) { list.sortedBy { it.importedAt } }
+    if (exam) {
+        // One line per paper: a long run of years stays short.
+        val total = ordered.sumOf { it.questionCount }
+        val done = remember(list) { ordered.sumOf { answers.chosen(it.id).size } }
+        Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).testTag("collection-$name"), shape = RoundedCornerShape(12.dp)) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = com.jknl.englishreader.ui.theme.ReadingSerif,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(if (total > 0) "已答 $done / $total" else "${ordered.size} 部分", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        return
+    }
     Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).testTag("collection-$name"), shape = RoundedCornerShape(16.dp)) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
